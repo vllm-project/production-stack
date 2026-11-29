@@ -84,6 +84,7 @@ def log_stats(app: FastAPI, interval: int = 10):
                 gpu_prefix_cache_queries_total.labels(server=url).set(
                     es.gpu_prefix_cache_queries_total
                 )
+                num_requests_swapped.labels(server=url).set(es.num_requests_swapped)
             else:
                 logstr += " Engine Stats: No stats available\n"
             if url in request_stats:
@@ -107,7 +108,6 @@ def log_stats(app: FastAPI, interval: int = 10):
                 )
                 avg_latency.labels(server=url).set(rs.avg_latency)
                 avg_itl.labels(server=url).set(rs.avg_itl)
-                num_requests_swapped.labels(server=url).set(rs.num_swapped_requests)
             else:
                 logstr += " Request Stats: No stats available\n"
             logstr += "-" * 50 + "\n"

@@ -117,7 +117,6 @@ async def metrics():
         )
         avg_latency.labels(server=server).set(stat.avg_latency)
         avg_itl.labels(server=server).set(stat.avg_itl)
-        num_requests_swapped.labels(server=server).set(stat.num_swapped_requests)
 
     engine_stats = get_engine_stats_scraper().get_engine_stats()
     for server, engine_stat in engine_stats.items():
@@ -130,6 +129,9 @@ async def metrics():
         gpu_prefix_cache_queries_total.labels(server=server).set(
             engine_stat.gpu_prefix_cache_queries_total
         )
+        # The engine reports actual swaps; the router-side counter feeding
+        # on_request_swapped has no callers, so this is the real source.
+        num_requests_swapped.labels(server=server).set(engine_stat.num_requests_swapped)
 
     endpoints = get_service_discovery().get_endpoint_info()
     for ep in endpoints:
