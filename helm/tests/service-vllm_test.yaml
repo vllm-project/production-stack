@@ -1,0 +1,46 @@
+suite: test engine Service selectors
+templates:
+  - service-vllm.yaml
+release:
+  name: stack
+tests:
+  - it: should select the Ray head for a RayCluster and the engine pods for a Deployment
+    set:
+      servingEngineSpec:
+        modelSpec:
+          - name: distributed
+            repository: vllm/vllm-openai
+            tag: latest
+            modelURL: facebook/opt-125m
+            replicaCount: 1
+            requestCPU: 1
+            requestMemory: 1Gi
+            requestGPU: 1
+            raySpec:
+              enabled: true
+          - name: single
+            repository: vllm/vllm-openai
+            tag: latest
+            modelURL: facebook/opt-125m
+            replicaCount: 1
+            requestCPU: 1
+            requestMemory: 1Gi
+            requestGPU: 1
+    asserts:
+      - equal:
+          path: spec.selector
+          value:
+            ray.io/cluster: stack-distributed-raycluster
+            ray.io/node-type: head
+        documentSelector:
+          path: metadata.name
+          value: stack-distributed-engine-service
+      - isSubset:
+          path: spec.selector
+          content:
+            model: single
+            helm-release-name: stack
+            app.kubernetes.io/name: single
+        documentSelector:
+          path: metadata.name
+          value: stack-single-engine-service
