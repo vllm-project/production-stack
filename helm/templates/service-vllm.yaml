@@ -33,9 +33,14 @@ spec:
       protocol: TCP
   {{- include "chart.extraPorts" $ | nindent 4 }}
   selector:
+  {{- if and $modelSpec.raySpec $modelSpec.raySpec.enabled }}
+    ray.io/cluster: "{{ $.Release.Name }}-{{ $modelSpec.name }}-raycluster"
+    ray.io/node-type: head
+  {{- else }}
     model: "{{ $modelSpec.name }}"
     helm-release-name: "{{ $.Release.Name }}"
   {{- include "chart.engineStandardLabels" (dict "releaseName" $.Release.Name "modelName" $modelSpec.name "chartName" $.Chart.Name) | nindent 4 }}
   {{- include "chart.engineLabels" $ | nindent 4 }}
+  {{- end }}
 {{- end }}
 {{- end}}
