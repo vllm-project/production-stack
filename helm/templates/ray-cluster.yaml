@@ -165,8 +165,6 @@ spec:
                 value: "{{ $modelSpec.lmcacheConfig.cpuOffloadingBufferSize }}"
               {{-   end }}
               {{-   if $modelSpec.lmcacheConfig.diskOffloadingBufferSize }}
-              - name: LMCACHE_LOCAL_DISK
-                value: "True"
               - name: LMCACHE_MAX_LOCAL_DISK_SIZE
                 value: "{{ $modelSpec.lmcacheConfig.diskOffloadingBufferSize }}"
               {{-   end }}
@@ -466,8 +464,6 @@ spec:
                   value: "{{ $modelSpec.lmcacheConfig.cpuOffloadingBufferSize }}"
                 {{-   end }}
                 {{-   if $modelSpec.lmcacheConfig.diskOffloadingBufferSize }}
-                - name: LMCACHE_LOCAL_DISK
-                  value: "True"
                 - name: LMCACHE_MAX_LOCAL_DISK_SIZE
                   value: "{{ $modelSpec.lmcacheConfig.diskOffloadingBufferSize }}"
                 {{-   end }}

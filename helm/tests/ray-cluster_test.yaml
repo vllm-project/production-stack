@@ -458,6 +458,50 @@ tests:
           name: LMCACHE_REMOTE_SERDE
         any: true
 
+  - it: should preserve the configured local disk path and capacity on all Ray nodes
+    set:
+      servingEngineSpec:
+        modelSpec:
+          - name: test-model
+            repository: vllm/vllm-openai
+            tag: latest
+            modelURL: facebook/opt-125m
+            replicaCount: 1
+            requestCPU: 1
+            requestMemory: 1Gi
+            requestGPU: 1
+            raySpec:
+              enabled: true
+              headNode:
+                requestCPU: 1
+                requestMemory: 1Gi
+                requestGPU: 1
+            vllmConfig:
+              v1: 1
+            lmcacheConfig:
+              enabled: true
+              diskOffloadingBufferSize: "10"
+            env:
+              - name: LMCACHE_LOCAL_DISK
+                value: file:///kv-store-disk/
+    asserts:
+    - documentIndex: 0
+      equal:
+        path: spec.headGroupSpec.template.spec.containers[0].env[?(@.name == "LMCACHE_LOCAL_DISK")].value
+        value: file:///kv-store-disk/
+    - documentIndex: 0
+      equal:
+        path: spec.headGroupSpec.template.spec.containers[0].env[?(@.name == "LMCACHE_MAX_LOCAL_DISK_SIZE")].value
+        value: "10"
+    - documentIndex: 0
+      equal:
+        path: spec.workerGroupSpecs[0].template.spec.containers[0].env[?(@.name == "LMCACHE_LOCAL_DISK")].value
+        value: file:///kv-store-disk/
+    - documentIndex: 0
+      equal:
+        path: spec.workerGroupSpecs[0].template.spec.containers[0].env[?(@.name == "LMCACHE_MAX_LOCAL_DISK_SIZE")].value
+        value: "10"
+
   - it: should render LMCACHE_REMOTE_SERDE env var
     release:
       name: vllm
