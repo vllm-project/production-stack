@@ -899,7 +899,7 @@ loraAdapters:
       secretKey: "VLLM_API_KEY"
     # -- Configuration for the adapter source
     adapterSource:
-      # -- Type of adapter source (local, s3, http, huggingface)
+      # -- Type of adapter source (local, s3, azure, gcs, http, huggingface)
       type: "local"
       # -- Name of the adapter to apply
       adapterName: "llama-3.1-nemoguard-8b-topic-control"

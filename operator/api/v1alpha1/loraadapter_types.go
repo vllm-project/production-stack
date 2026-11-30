@@ -53,7 +53,7 @@ type AdapterSource struct {
 	Repository *string `json:"repository,omitempty"`
 	// Type is the type of the adapter source.
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:Enum=local;s3;http;huggingface
+	// +kubebuilder:validation:Enum=local;s3;azure;gcs;http;huggingface
 	Type string `json:"type"`
 }
 

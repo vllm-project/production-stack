@@ -52,7 +52,8 @@ const (
 // LoraAdapterReconciler reconciles a LoraAdapter object
 type LoraAdapterReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	Scheme      *runtime.Scheme
+	sidecarPort int
 }
 
 // +kubebuilder:rbac:groups=production-stack.vllm.ai,resources=loraadapters,verbs=get;list;watch;create;update;patch;delete
@@ -286,6 +287,11 @@ func (r *LoraAdapterReconciler) discoverAdapter(ctx context.Context, adapter *pr
 	case "s3":
 		// TODO: Implement S3 discovery using credentials from CredentialsSecretRef
 		return "", fmt.Errorf("S3 adapter discovery not implemented yet")
+	case "azure":
+		return r.downloadAzureBlobAdapter(ctx, adapter, podName, namespace)
+	case "gcs":
+		// TODO: Implement GCS discovery using credentials from CredentialsSecretRef
+		return "", fmt.Errorf("GCS adapter discovery not implemented yet")
 	case "http":
 		// TODO: Implement HTTP discovery
 		return "", fmt.Errorf("HTTP adapter discovery not implemented yet")
@@ -294,6 +300,74 @@ func (r *LoraAdapterReconciler) discoverAdapter(ctx context.Context, adapter *pr
 	default:
 		return "", fmt.Errorf("unsupported adapter source type: %s", source.Type)
 	}
+}
+
+// downloadAzureBlobAdapter downloads a LoRA adapter from Azure Blob Storage via the pod sidecar.
+// CredentialsSecretRef is optional: when omitted, the sidecar authenticates via DefaultAzureCredential
+// (such as AKS Workload Identity or Managed Identity).
+func (r *LoraAdapterReconciler) downloadAzureBlobAdapter(ctx context.Context, adapter *productionstackv1alpha1.LoraAdapter, podName, namespace string) (string, error) {
+	logger := logf.Log.WithName("azure-blob-download")
+
+	source := adapter.Spec.AdapterSource
+	if source.Repository == nil || *source.Repository == "" {
+		return "", fmt.Errorf("repository (az://<container>/<prefix>) is required for azure adapter source")
+	}
+	if !strings.HasPrefix(strings.ToLower(*source.Repository), "az://") {
+		return "", fmt.Errorf("azure adapter repository must start with az://, got %q", *source.Repository)
+	}
+
+	adapterPath := strings.ReplaceAll(source.AdapterName, "/", "-")
+
+	var token string
+	if source.CredentialsSecretRef != nil && source.CredentialsSecretRef.Name != "" {
+		secret := &corev1.Secret{}
+		if err := r.Get(ctx, types.NamespacedName{
+			Name:      source.CredentialsSecretRef.Name,
+			Namespace: adapter.Namespace,
+		}, secret); err != nil {
+			return "", fmt.Errorf("failed to get secret: %w", err)
+		}
+		rawToken, ok := secret.Data[source.CredentialsSecretRef.Key]
+		if !ok {
+			return "", fmt.Errorf("secret does not contain key %s", source.CredentialsSecretRef.Key)
+		}
+		token = string(rawToken)
+	}
+
+	port := r.sidecarPort
+	if port == 0 {
+		port = 30090
+	}
+	endpoint, err := r.getPodEndpoint(ctx, podName, namespace, "/model/download", port)
+	if err != nil {
+		return "", fmt.Errorf("failed to get pod endpoint: %w", err)
+	}
+
+	payload := map[string]string{
+		"source_type": "azure",
+		"model_id":    *source.Repository,
+		"local_dir":   adapterPath,
+	}
+	if token != "" {
+		payload["token"] = token
+	}
+
+	body, err := r.sendRequest(ctx, "POST", endpoint, payload, adapter)
+	if err != nil {
+		return "", fmt.Errorf("failed to download Azure Blob adapter: %w", err)
+	}
+
+	bodyMap := make(map[string]string)
+	if err := json.Unmarshal(body, &bodyMap); err != nil {
+		return "", fmt.Errorf("failed to unmarshal response body: %w", err)
+	}
+	adapter.Spec.AdapterSource.AdapterPath = bodyMap["path"]
+	if err := r.Update(ctx, adapter); err != nil {
+		return "", fmt.Errorf("failed to update adapter path: %w", err)
+	}
+
+	logger.Info("Successfully downloaded Azure Blob adapter", "adapter", source.AdapterName, "path", adapter.Spec.AdapterSource.AdapterPath)
+	return adapter.Spec.AdapterSource.AdapterPath, nil
 }
 
 // downloadHuggingFaceAdapter downloads a LoRA adapter from HuggingFace Hub

@@ -252,7 +252,7 @@
                                 "type": "string"
                             },
                             "type": {
-                                "description": "Type of adapter source (local, s3, http, huggingface)",
+                                "description": "Type of adapter source (local, s3, azure, gcs, http, huggingface)",
                                 "type": "string"
                             }
                         }

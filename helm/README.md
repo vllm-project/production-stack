@@ -367,7 +367,7 @@ Set `servingEngineSpec.modelSpec[].raySpec.enabled: true` to deploy the model as
 | `loraAdapters[].vllmApiKey.secretRef.secretName` | string | - | Name of the secret containing API key |
 | `loraAdapters[].vllmApiKey.secretRef.secretKey` | string | - | Key in the secret containing API key |
 | `loraAdapters[].vllmApiKey.value` | string | - | Direct API key value |
-| `loraAdapters[].adapterSource.type` | string | - | Type of adapter source (local, s3, http, huggingface) |
+| `loraAdapters[].adapterSource.type` | string | - | Type of adapter source (local, s3, azure, gcs, http, huggingface) |
 | `loraAdapters[].adapterSource.adapterName` | string | - | Name of the adapter to apply |
 | `loraAdapters[].adapterSource.adapterPath` | string | - | Path to the LoRA adapter weights |
 | `loraAdapters[].adapterSource.repository` | string | - | Repository to get the LoRA adapter from |
