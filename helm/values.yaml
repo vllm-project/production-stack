@@ -45,7 +45,7 @@ servingEngineSpec:
     repository: "lmcache/vllm-openai"
     # -- The tag of the model
     tag: "latest"
-    # -- Name of secret with credentials to private container repository
+    # -- Name of secret with credentials to private container repository (e.g. ACR, ECR, GAR)
     imagePullSecret: ""
     # -- The URL of the model
     modelURL: "mistralai/Mistral-7B-Instruct-v0.2"
@@ -199,17 +199,30 @@ servingEngineSpec:
       secretKey: ""
     # -- Reference to an existing Kubernetes Secret from which all key/value pairs will be loaded as environment variables into the container
     envFromSecret: {}
+      # Example for S3-compatible object storage:
       # name: s3-registry
-    #   The referenced Secret could look like:
-    #     apiVersion: v1
-    #     kind: Secret
-    #     metadata:
-    #       name: s3-registry
-    #       namespace: vllm
-    #     data:
-    #       AWS_ACCESS_KEY_ID: <base64-encoded-value>
-    #       AWS_SECRET_ACCESS_KEY: <base64-encoded-value>
-    #       AWS_ENDPOINT_URL: <base64-encoded-value>
+      #   apiVersion: v1
+      #   kind: Secret
+      #   metadata:
+      #     name: s3-registry
+      #     namespace: vllm
+      #   data:
+      #     AWS_ACCESS_KEY_ID: <base64-encoded-value>
+      #     AWS_SECRET_ACCESS_KEY: <base64-encoded-value>
+      #     AWS_ENDPOINT_URL: <base64-encoded-value>
+      #
+      # Example for Azure Blob Storage with Run:ai Model Streamer (`modelURL: "az://<container>/<model-path>"`,
+      # `vllmConfig.extraArgs: ["--load-format", "runai_streamer"]`):
+      # name: azure-blob-config
+      #   apiVersion: v1
+      #   kind: Secret
+      #   metadata:
+      #     name: azure-blob-config
+      #     namespace: vllm
+      #   stringData:
+      #     AZURE_STORAGE_ACCOUNT_NAME: <storage-account-name>
+      #     # Uses DefaultAzureCredential (AKS Workload Identity / Managed Identity),
+      #     # or optionally provide AZURE_STORAGE_SAS_TOKEN for user-delegation SAS.
     # -- The environment variables to set in the container, e.g., your HF_TOKEN
     env: []
     # -- Affinity configuration

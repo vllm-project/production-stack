@@ -12,6 +12,11 @@ USER_NAME="${USER_NAME:-azureuser}"
 GPU_NODE_POOL_NAME="${GPU_NODE_POOL_NAME:-gpunodes}"
 GPU_NODE_COUNT="${GPU_NODE_COUNT:-1}"
 
+# Optional: existing Azure Container Registry name or resource ID to attach to AKS (grants AcrPull)
+ACR_NAME="${ACR_NAME:-}"
+# Enable Azure Blob Storage CSI driver on the AKS cluster
+ENABLE_BLOB_CSI="${ENABLE_BLOB_CSI:-true}"
+
 # Find more GPU VM sizes: https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/overview#gpu-accelerated
 GPU_VM_SIZE="${GPU_VM_SIZE:-Standard_NC48ads_A100_v4}"
 
@@ -22,6 +27,14 @@ function deploy_aks() {
         --location "${AZURE_REGION}"
 
     echo "Creating AKS cluster: ${CLUSTER_NAME}"
+    local extra_args=()
+    if [ -n "${ACR_NAME}" ]; then
+        extra_args+=(--attach-acr "${ACR_NAME}")
+    fi
+    if [ "${ENABLE_BLOB_CSI}" = "true" ]; then
+        extra_args+=(--enable-blob-driver)
+    fi
+
     az aks create \
         --resource-group "${AZURE_RESOURCE_GROUP}" \
         --name "${CLUSTER_NAME}" \
@@ -32,7 +45,8 @@ function deploy_aks() {
         --location "${AZURE_REGION}" \
         --admin-username "${USER_NAME}" \
         --generate-ssh-keys \
-        --os-sku Ubuntu
+        --os-sku Ubuntu \
+        "${extra_args[@]}"
 
     az aks get-credentials \
         --resource-group "${AZURE_RESOURCE_GROUP}" \

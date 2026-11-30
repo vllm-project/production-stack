@@ -54,7 +54,7 @@ GPU_VM_SIZE="${GPU_VM_SIZE:-Standard_NC48ads_A100_v4}"
 - `USER_NAME`: The username for the AKS cluster. The default value is `azureuser`.
 - `GPU_NODE_POOL_NAME`: The name of the GPU node pool. The default value is `gpunodes`.
 - `GPU_NODE_COUNT`: The number of GPU nodes in the GPU node pool. The default value is `1`.
-- `GPU_VM_SIZE`: The SKU of the GPU VMs in the GPU node pool. The default value is `Standard_NC48ads_A100_v4`. You can find more GPU VM sizes [here](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/overview#gpu-accelerated).
+- `GPU_VM_SIZE`: The SKU of the GPU VMs in the GPU node pool. The default value is `Standard_NC48ads_A100_v4`. You can find more GPU VM sizes in the [Azure GPU VM sizes documentation](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/overview#gpu-accelerated).
 
 #### 1.2: Create Resource Group
 
@@ -132,6 +132,51 @@ This command installs the vLLM stack using the specified YAML configuration file
 ```bash
 helm upgrade -i --wait \
     vllm vllm/vllm-stack -f "$SETUP_YAML"
+```
+
+### Step 3.5 (Optional): Use Azure Container Registry (ACR) and Azure Blob Storage
+
+#### Pulling images from Azure Container Registry
+
+Either attach an existing ACR during cluster creation by setting `ACR_NAME=<myregistry>` before running `./entry_point.sh setup` (which passes `--attach-acr`), or authenticate with an ACR scoped pull token stored in a Kubernetes `docker-registry` secret and referenced via `servingEngineSpec.modelSpec[].imagePullSecret`:
+
+```bash
+kubectl create secret docker-registry acr-pull-secret \
+    --docker-server="<myregistry>.azurecr.io" \
+    --docker-username="<acr-token-name>" \
+    --docker-password="<acr-token-password>"
+```
+
+#### Loading models from Azure Blob Storage
+
+With `ENABLE_BLOB_CSI=true` (enabled by default in `entry_point.sh`), the cluster supports Azure Blob CSI volumes (`blob.csi.azure.com`). Alternatively, stream safetensors directly from Azure Blob Storage using vLLM's Run:ai Model Streamer (`az://<container>/<model-path>`):
+
+```yaml
+servingEngineSpec:
+  runtimeClassName: ""
+  modelSpec:
+  - name: "opt125m"
+    repository: "<myregistry>.azurecr.io/vllm/vllm-openai"
+    tag: "latest"
+    imagePullSecret: "acr-pull-secret"
+    modelURL: "az://<container>/<model-path>"
+    replicaCount: 1
+    requestCPU: 4
+    requestMemory: "16Gi"
+    requestGPU: 1
+    vllmConfig:
+      extraArgs:
+        - "--load-format"
+        - "runai_streamer"
+    env:
+      - name: AZURE_STORAGE_ACCOUNT_NAME
+        value: "<storage-account-name>"
+
+routerSpec:
+  repository: "<myregistry>.azurecr.io/lmcache/lmstack-router"
+  tag: "latest"
+  imagePullSecrets:
+    - name: acr-pull-secret
 ```
 
 ### Step 4: Clean Up

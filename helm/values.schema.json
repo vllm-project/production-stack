@@ -1183,7 +1183,7 @@
                                 }
                             },
                             "imagePullSecret": {
-                                "description": "Name of secret with credentials to private container repository",
+                                "description": "Name of secret with credentials to private container repository (e.g. ACR, ECR, GAR)",
                                 "type": "string"
                             },
                             "initContainer": {

@@ -29,7 +29,31 @@ variable "username" {
 }
 
 variable "azure_kube_config" {
-  type = string
+  type        = string
   description = "azure cluster kubeconfig file path"
-  default = "../azurek8s"
+  default     = "../azurek8s"
+}
+
+variable "enable_blob_csi_driver" {
+  type        = bool
+  description = "Enable the Azure Blob Storage CSI driver on the AKS cluster."
+  default     = true
+}
+
+variable "enable_acr" {
+  type        = bool
+  description = "Provision an Azure Container Registry and grant the AKS kubelet identity AcrPull."
+  default     = false
+}
+
+variable "acr_sku" {
+  type        = string
+  description = "SKU for the optional Azure Container Registry (Basic, Standard, or Premium)."
+  default     = "Standard"
+}
+
+variable "enable_model_storage" {
+  type        = bool
+  description = "Provision an Entra-ID-authenticated Azure Blob Storage account and 'models' container for model weights."
+  default     = false
 }
