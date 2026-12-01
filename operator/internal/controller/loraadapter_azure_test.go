@@ -18,7 +18,8 @@ import (
 	productionstackv1alpha1 "production-stack/api/v1alpha1"
 )
 
-func TestDiscoverAdapterAzureBlob(t *testing.T) {
+func newAzureAdapterTestEnv(t *testing.T, handler http.HandlerFunc) (*LoraAdapterReconciler, *productionstackv1alpha1.LoraAdapter, string) {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatalf("failed to add corev1 scheme: %v", err)
@@ -27,25 +28,8 @@ func TestDiscoverAdapterAzureBlob(t *testing.T) {
 		t.Fatalf("failed to add v1alpha1 scheme: %v", err)
 	}
 
-	var received map[string]string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/model/download" {
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
-			t.Errorf("failed to decode payload: %v", err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"message": "ok",
-			"path":    "/data/lora-adapters/sql-adapter",
-		})
-	}))
-	defer srv.Close()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
 
 	parsedURL, err := url.Parse(srv.URL)
 	if err != nil {
@@ -74,11 +58,28 @@ func TestDiscoverAdapterAzureBlob(t *testing.T) {
 	}
 
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod, adapter).Build()
-	reconciler := &LoraAdapterReconciler{
-		Client:      cl,
-		Scheme:      scheme,
-		sidecarPort: port,
-	}
+	return &LoraAdapterReconciler{Client: cl, Scheme: scheme, sidecarPort: port}, adapter, repo
+}
+
+func TestDiscoverAdapterAzureBlob(t *testing.T) {
+	var received map[string]string
+	reconciler, adapter, repo := newAzureAdapterTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/model/download" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Errorf("failed to decode payload: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"message": "ok",
+			"path":    "/data/lora-adapters/sql-adapter",
+		})
+	})
 
 	path, err := reconciler.discoverAdapter(context.Background(), adapter, "vllm-pod-0", "default")
 	if err != nil {
@@ -126,54 +127,12 @@ func TestDiscoverAdapterAzureBlobValidationAndGCS(t *testing.T) {
 }
 
 func TestDiscoverAdapterAzureBlobEmptyPathRejected(t *testing.T) {
-	scheme := runtime.NewScheme()
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("failed to add corev1 scheme: %v", err)
-	}
-	if err := productionstackv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("failed to add v1alpha1 scheme: %v", err)
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	reconciler, adapter, _ := newAzureAdapterTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"message": "ok"})
-	}))
-	defer srv.Close()
+	})
 
-	parsedURL, err := url.Parse(srv.URL)
-	if err != nil {
-		t.Fatalf("parse server url: %v", err)
-	}
-	port, err := strconv.Atoi(parsedURL.Port())
-	if err != nil {
-		t.Fatalf("parse port: %v", err)
-	}
-
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "vllm-pod-0", Namespace: "default"},
-		Status:     corev1.PodStatus{PodIP: parsedURL.Hostname()},
-	}
-	repo := "az://vllm-models/loras/sql-adapter"
-	adapter := &productionstackv1alpha1.LoraAdapter{
-		ObjectMeta: metav1.ObjectMeta{Name: "sql-adapter", Namespace: "default"},
-		Spec: productionstackv1alpha1.LoraAdapterSpec{
-			BaseModel: "llama3",
-			AdapterSource: productionstackv1alpha1.AdapterSource{
-				Type:        "azure",
-				AdapterName: "sql-adapter",
-				Repository:  &repo,
-			},
-		},
-	}
-
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod, adapter).Build()
-	reconciler := &LoraAdapterReconciler{
-		Client:      cl,
-		Scheme:      scheme,
-		sidecarPort: port,
-	}
-
-	_, err = reconciler.discoverAdapter(context.Background(), adapter, "vllm-pod-0", "default")
+	_, err := reconciler.discoverAdapter(context.Background(), adapter, "vllm-pod-0", "default")
 	if err == nil || !strings.Contains(err.Error(), "missing non-empty path") {
 		t.Fatalf("expected missing path error, got %v", err)
 	}
