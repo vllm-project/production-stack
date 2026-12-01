@@ -28,7 +28,10 @@ avg_decoding_length = Gauge(
     "vllm:avg_decoding_length", "Average Decoding Length", ["server"]
 )
 num_prefill_requests = Gauge(
-    "vllm:num_prefill_requests", "Number of Prefill Requests", ["server"]
+    "vllm:num_prefill_requests",
+    "Router-side requests awaiting their first response byte; mostly "
+    "non-streaming requests in flight, not engine prefill",
+    ["server"],
 )
 num_decoding_requests = Gauge(
     "vllm:num_decoding_requests", "Number of Decoding Requests", ["server"]

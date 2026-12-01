@@ -73,6 +73,7 @@ def log_stats(app: FastAPI, interval: int = 10):
                 logstr += (
                     f" Engine Stats: Running Requests: {es.num_running_requests}, "
                     f"Queued Requests: {es.num_queuing_requests}, "
+                    f"Swapped Requests: {es.num_requests_swapped}, "
                     f"GPU Cache Hit Rate: {es.gpu_prefix_cache_hit_rate:.2f}\n"
                 )
                 gpu_prefix_cache_hit_rate.labels(server=url).set(
@@ -84,6 +85,7 @@ def log_stats(app: FastAPI, interval: int = 10):
                 gpu_prefix_cache_queries_total.labels(server=url).set(
                     es.gpu_prefix_cache_queries_total
                 )
+                num_requests_swapped.labels(server=url).set(es.num_requests_swapped)
             else:
                 logstr += " Engine Stats: No stats available\n"
             if url in request_stats:
@@ -94,7 +96,6 @@ def log_stats(app: FastAPI, interval: int = 10):
                     f"Avg ITL: {rs.avg_itl}, "
                     f"Prefill Requests: {rs.in_prefill_requests}, "
                     f"Decoding Requests: {rs.in_decoding_requests}, "
-                    f"Swapped Requests: {rs.num_swapped_requests}, "
                     f"Finished: {rs.finished_requests}, "
                     f"Uptime: {rs.uptime:.2f} sec\n"
                 )
@@ -107,7 +108,6 @@ def log_stats(app: FastAPI, interval: int = 10):
                 )
                 avg_latency.labels(server=url).set(rs.avg_latency)
                 avg_itl.labels(server=url).set(rs.avg_itl)
-                num_requests_swapped.labels(server=url).set(rs.num_swapped_requests)
             else:
                 logstr += " Request Stats: No stats available\n"
             logstr += "-" * 50 + "\n"

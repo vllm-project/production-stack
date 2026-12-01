@@ -32,6 +32,8 @@ class EngineStats:
     num_running_requests: int = 0
     # Number of queuing requests
     num_queuing_requests: int = 0
+    # Number of requests swapped from GPU to CPU memory
+    num_requests_swapped: int = 0
     # GPU prefix cache hit rate (as used in some panels)
     gpu_prefix_cache_hit_rate: float = 0.0
     gpu_prefix_cache_hits_total: int = 0
@@ -55,6 +57,7 @@ class EngineStats:
         """
         num_running_reqs = 0
         num_queuing_reqs = 0
+        num_requests_swapped = 0
         gpu_prefix_cache_hit_rate = 0.0
         gpu_prefix_cache_hits_total = 0
         gpu_prefix_cache_queries_total = 0
@@ -66,6 +69,8 @@ class EngineStats:
                     num_running_reqs = sample.value
                 elif sample.name == "vllm:num_requests_waiting":
                     num_queuing_reqs = sample.value
+                elif sample.name == "vllm:num_requests_swapped":
+                    num_requests_swapped = int(sample.value)
                 elif sample.name == "vllm:gpu_prefix_cache_hit_rate":
                     gpu_prefix_cache_hit_rate = sample.value
                 elif sample.name == "vllm:gpu_prefix_cache_hits_total":
@@ -83,6 +88,7 @@ class EngineStats:
         return EngineStats(
             num_running_requests=num_running_reqs,
             num_queuing_requests=num_queuing_reqs,
+            num_requests_swapped=num_requests_swapped,
             gpu_prefix_cache_hit_rate=gpu_prefix_cache_hit_rate,
             gpu_prefix_cache_hits_total=gpu_prefix_cache_hits_total,
             gpu_prefix_cache_queries_total=gpu_prefix_cache_queries_total,
