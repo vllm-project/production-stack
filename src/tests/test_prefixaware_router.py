@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from vllm_router.prefix.hashtrie import HashTrie
 from vllm_router.routers.routing_logic import (
     PrefixAwareRouter,
     cleanup_routing_logic,
@@ -38,6 +39,64 @@ class Request:
     def __init__(self, headers: Dict[str, str], body: Dict[str, Any] = None):
         self.headers = headers
         self.body = body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "available, expected_length, expected_endpoints",
+    [
+        ({"a", "b"}, 12, {"a"}),
+        ({"b"}, 8, {"b"}),
+        ({"c"}, 4, {"c"}),
+        ({"b", "unknown"}, 8, {"b"}),
+        ({"unknown"}, 0, {"unknown"}),
+        (set(), 0, set()),
+    ],
+)
+async def test_prefix_lookup_preserves_endpoint_sets(
+    available, expected_length, expected_endpoints
+):
+    """Eligibility filters must not remove history needed by later requests."""
+    trie = HashTrie(chunk_size=4)
+    await trie.insert("aaaabbbbcccc", "a")
+    await trie.insert("aaaabbbbdddd", "b")
+    await trie.insert("aaaaeeeeffff", "c")
+    before = available.copy()
+
+    match = await trie.longest_prefix_match("aaaabbbbcccc", available)
+    assert match == (expected_length, expected_endpoints)
+    assert available == before
+
+    # Lookups for different eligible pools must still see the complete history.
+    assert await trie.longest_prefix_match("aaaabbbbdddd", {"a", "b", "c"}) == (
+        12,
+        {"b"},
+    )
+    assert await trie.longest_prefix_match("aaaaeeeeffff", {"a", "b", "c"}) == (
+        12,
+        {"c"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_prefix_router_ignores_ineligible_shared_history():
+    """Old or other-model endpoints must not affect the current pool's match."""
+    router = PrefixAwareRouter(prefix_min_match_length=128)
+    prefix = "x" * 128
+    prompt = prefix + "y" * 128
+    for i in range(64):
+        await router.hashtrie.insert(prompt, f"http://old-worker-{i}")
+    await router.hashtrie.insert(prefix, "http://eligible")
+    await router.hashtrie.insert("z" * 256, "http://other")
+
+    url = await router.route_request(
+        [EndpointInfo("http://eligible"), EndpointInfo("http://other")],
+        {},
+        {},
+        Request(headers={}),
+        {"prompt": prompt},
+    )
+    assert url == "http://eligible"
 
 
 @pytest.mark.asyncio
