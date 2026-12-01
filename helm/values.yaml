@@ -442,6 +442,10 @@ servingEngineSpec:
     image: "lmcache/lmstack-sidecar:latest"
     # -- image pull policy for the sidecar
     imagePullPolicy: "Always" # @schema enum:[Always,IfNotPresent,Never]
+    # -- Additional environment variables for the sidecar container (for example, AZURE_STORAGE_ACCOUNT_NAME)
+    env: []
+    # -- Additional envFrom sources (Secrets or ConfigMaps) for the sidecar container
+    envFrom: []
 
   # -- ServiceMonitor configuration to collect serving engine metrics
   serviceMonitor:
@@ -899,7 +903,7 @@ loraAdapters:
       secretKey: "VLLM_API_KEY"
     # -- Configuration for the adapter source
     adapterSource:
-      # -- Type of adapter source (local, s3, http, huggingface)
+      # -- Type of adapter source (local, s3, azure, gcs, http, huggingface)
       type: "local"
       # -- Name of the adapter to apply
       adapterName: "llama-3.1-nemoguard-8b-topic-control"

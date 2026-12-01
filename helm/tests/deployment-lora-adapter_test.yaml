@@ -257,3 +257,29 @@ tests:
     asserts:
       - notExists:
           path: spec.vllmApiKey
+
+  - it: should render an azure blob lora adapter without credentials secret
+    release:
+      name: vllm
+    set:
+      loraAdapters:
+        - name: "azure-sql-adapter"
+          baseModel: "llama3"
+          adapterSource:
+            type: "azure"
+            adapterName: "sql-adapter"
+            repository: "az://models/loras/sql-adapter"
+          loraAdapterDeploymentConfig:
+            algorithm: "default"
+            replicas: 1
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.adapterSource.type
+          value: "azure"
+      - equal:
+          path: spec.adapterSource.repository
+          value: "az://models/loras/sql-adapter"
+      - notExists:
+          path: spec.adapterSource.credentialsSecretRef

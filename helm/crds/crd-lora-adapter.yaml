@@ -91,6 +91,8 @@ spec:
                     enum:
                     - local
                     - s3
+                    - azure
+                    - gcs
                     - http
                     - huggingface
                     type: string

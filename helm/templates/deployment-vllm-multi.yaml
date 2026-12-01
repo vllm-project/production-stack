@@ -460,6 +460,13 @@ spec:
               value: "30090"
             - name: LORA_DOWNLOAD_BASE_DIR
               value: /data/lora-adapters
+            {{- with .Values.servingEngineSpec.sidecar.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.servingEngineSpec.sidecar.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - name: {{ .Release.Name }}-storage
               mountPath: /data
