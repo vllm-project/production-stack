@@ -93,8 +93,7 @@ class HashTrie:
             if not node:
                 break
             async with node.lock:
-                endpoints = node.endpoints.copy()
-            intersection = endpoints.intersection(selected_endpoints)
+                intersection = node.endpoints.intersection(selected_endpoints)
             # reached longest prefix match in currently-available endpoints.
             if not intersection:
                 break
