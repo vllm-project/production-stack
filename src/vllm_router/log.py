@@ -1,6 +1,7 @@
 import json
 import logging
 import sys
+from functools import lru_cache
 from logging import Logger
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -71,10 +72,14 @@ class CustomFormatter(logging.Formatter):
         logging.CRITICAL: build_format(bold_red),
     }
 
+    @staticmethod
+    @lru_cache(maxsize=32)
+    def _get_formatter(log_fmt):
+        # Cache by format string so changes to FORMATS remain visible.
+        return logging.Formatter(log_fmt)
+
     def format(self, record):
-        log_fmt = self.FORMATS.get(record.levelno)
-        formatter = logging.Formatter(log_fmt)
-        return formatter.format(record)
+        return self._get_formatter(self.FORMATS.get(record.levelno)).format(record)
 
 
 class JsonFormatter(logging.Formatter):
