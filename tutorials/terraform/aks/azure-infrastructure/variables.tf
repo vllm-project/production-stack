@@ -57,3 +57,15 @@ variable "enable_model_storage" {
   description = "Provision an Entra-ID-authenticated Azure Blob Storage account and 'models' container for model weights."
   default     = false
 }
+
+variable "model_storage_namespace" {
+  type        = string
+  description = "Kubernetes namespace for the Workload Identity ServiceAccount granted Storage Blob Data Reader."
+  default     = "default"
+}
+
+variable "model_storage_service_account" {
+  type        = string
+  description = "Kubernetes ServiceAccount name for the Workload Identity granted Storage Blob Data Reader."
+  default     = "vllm-workload-identity"
+}

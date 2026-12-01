@@ -50,3 +50,8 @@ output "model_storage_account_name" {
   description = "Name of the optional Azure Blob Storage account for model weights."
   value       = var.enable_model_storage ? azurerm_storage_account.models[0].name : null
 }
+
+output "model_storage_identity_client_id" {
+  description = "Client ID of the Workload Identity user-assigned managed identity granted Storage Blob Data Reader."
+  value       = var.enable_model_storage ? azurerm_user_assigned_identity.vllm_model_storage[0].client_id : null
+}

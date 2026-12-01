@@ -89,11 +89,28 @@ resource "azurerm_storage_container" "models" {
   container_access_type = "private"
 }
 
-resource "azurerm_role_assignment" "aks_blob_reader" {
+resource "azurerm_user_assigned_identity" "vllm_model_storage" {
+  count               = var.enable_model_storage ? 1 : 0
+  name                = "vllm-model-storage-${random_string.storage_suffix.result}"
+  resource_group_name = azurerm_resource_group.rg.name
+  location            = azurerm_resource_group.rg.location
+}
+
+resource "azurerm_role_assignment" "vllm_blob_reader" {
   count                = var.enable_model_storage ? 1 : 0
   scope                = azurerm_storage_account.models[0].id
   role_definition_name = "Storage Blob Data Reader"
-  principal_id         = azurerm_kubernetes_cluster.k8s.kubelet_identity[0].object_id
+  principal_id         = azurerm_user_assigned_identity.vllm_model_storage[0].principal_id
+}
+
+resource "azurerm_federated_identity_credential" "vllm_model_storage" {
+  count               = var.enable_model_storage ? 1 : 0
+  name                = "vllm-model-storage-fic"
+  resource_group_name = azurerm_resource_group.rg.name
+  audience            = ["api://AzureADTokenExchange"]
+  issuer              = azurerm_kubernetes_cluster.k8s.oidc_issuer_url
+  parent_id           = azurerm_user_assigned_identity.vllm_model_storage[0].id
+  subject             = "system:serviceaccount:${var.model_storage_namespace}:${var.model_storage_service_account}"
 }
 
 resource "azurerm_kubernetes_cluster_node_pool" "gpu_node_pool" {
