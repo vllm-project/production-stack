@@ -1739,6 +1739,14 @@
                     "description": "Sidecar configuration",
                     "type": "object",
                     "properties": {
+                        "env": {
+                            "description": "Additional environment variables for the sidecar container (for example, AZURE_STORAGE_ACCOUNT_NAME)",
+                            "type": "array"
+                        },
+                        "envFrom": {
+                            "description": "Additional envFrom sources (Secrets or ConfigMaps) for the sidecar container",
+                            "type": "array"
+                        },
                         "image": {
                             "description": "Docker image repository and tag for the sidecar",
                             "type": "string"

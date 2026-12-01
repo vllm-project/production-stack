@@ -124,3 +124,57 @@ func TestDiscoverAdapterAzureBlobValidationAndGCS(t *testing.T) {
 		t.Fatalf("expected GCS not-implemented error, got %v", err)
 	}
 }
+
+func TestDiscoverAdapterAzureBlobEmptyPathRejected(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add corev1 scheme: %v", err)
+	}
+	if err := productionstackv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add v1alpha1 scheme: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": "ok"})
+	}))
+	defer srv.Close()
+
+	parsedURL, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatalf("parse server url: %v", err)
+	}
+	port, err := strconv.Atoi(parsedURL.Port())
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "vllm-pod-0", Namespace: "default"},
+		Status:     corev1.PodStatus{PodIP: parsedURL.Hostname()},
+	}
+	repo := "az://vllm-models/loras/sql-adapter"
+	adapter := &productionstackv1alpha1.LoraAdapter{
+		ObjectMeta: metav1.ObjectMeta{Name: "sql-adapter", Namespace: "default"},
+		Spec: productionstackv1alpha1.LoraAdapterSpec{
+			BaseModel: "llama3",
+			AdapterSource: productionstackv1alpha1.AdapterSource{
+				Type:        "azure",
+				AdapterName: "sql-adapter",
+				Repository:  &repo,
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod, adapter).Build()
+	reconciler := &LoraAdapterReconciler{
+		Client:      cl,
+		Scheme:      scheme,
+		sidecarPort: port,
+	}
+
+	_, err = reconciler.discoverAdapter(context.Background(), adapter, "vllm-pod-0", "default")
+	if err == nil || !strings.Contains(err.Error(), "missing non-empty path") {
+		t.Fatalf("expected missing path error, got %v", err)
+	}
+}

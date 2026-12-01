@@ -79,9 +79,7 @@ def _download_azure_blob(
             )
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
         with open(dest, "wb") as fh:
-            fh.write(
-                container_client.get_blob_client(blob.name).download_blob().readall()
-            )
+            container_client.get_blob_client(blob.name).download_blob().readinto(fh)
         downloaded += 1
 
     if downloaded == 0:

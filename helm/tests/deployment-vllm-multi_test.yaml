@@ -450,3 +450,45 @@ tests:
       notContains:
         path: spec.template.spec.containers[0].command
         content: "serve"
+
+  - it: should render sidecar env and envFrom when enableLoRA and pvcStorage are set
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        sidecar:
+          env:
+            - name: AZURE_STORAGE_ACCOUNT_NAME
+              value: mymodelsaccount
+          envFrom:
+            - secretRef:
+                name: azure-blob-config
+        modelSpec:
+        - name: "opt125m"
+          repository: "lmcache/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          replicaCount: 1
+          requestCPU: 6
+          requestMemory: "16Gi"
+          requestGPU: 1
+          pvcStorage: "50Gi"
+          enableLoRA: true
+    asserts:
+    - documentIndex: 0
+      equal:
+        path: spec.template.spec.containers[1].name
+        value: sidecar
+    - documentIndex: 0
+      contains:
+        path: spec.template.spec.containers[1].env
+        content:
+          name: AZURE_STORAGE_ACCOUNT_NAME
+          value: mymodelsaccount
+    - documentIndex: 0
+      equal:
+        path: spec.template.spec.containers[1].envFrom
+        value:
+          - secretRef:
+              name: azure-blob-config

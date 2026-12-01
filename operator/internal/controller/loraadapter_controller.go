@@ -361,7 +361,11 @@ func (r *LoraAdapterReconciler) downloadAzureBlobAdapter(ctx context.Context, ad
 	if err := json.Unmarshal(body, &bodyMap); err != nil {
 		return "", fmt.Errorf("failed to unmarshal response body: %w", err)
 	}
-	adapter.Spec.AdapterSource.AdapterPath = bodyMap["path"]
+	downloadedPath := bodyMap["path"]
+	if downloadedPath == "" {
+		return "", fmt.Errorf("sidecar response missing non-empty path for Azure Blob adapter %q", source.AdapterName)
+	}
+	adapter.Spec.AdapterSource.AdapterPath = downloadedPath
 	if err := r.Update(ctx, adapter); err != nil {
 		return "", fmt.Errorf("failed to update adapter path: %w", err)
 	}
