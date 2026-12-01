@@ -138,13 +138,13 @@ helm upgrade -i --wait \
 
 #### Pulling images from Azure Container Registry
 
-Either attach an existing ACR during cluster creation by setting `ACR_NAME=<myregistry>` before running `./entry_point.sh setup` (which passes `--attach-acr`), or authenticate with an ACR scoped pull token stored in a Kubernetes `docker-registry` secret and referenced via `servingEngineSpec.modelSpec[].imagePullSecret`:
+Either attach an existing ACR during cluster creation by setting `ACR_NAME=myregistry` before running `./entry_point.sh setup` (which passes `--attach-acr`), or authenticate with an ACR scoped pull token stored in a Kubernetes `docker-registry` secret and referenced via `servingEngineSpec.modelSpec[].imagePullSecret`:
 
 ```bash
 kubectl create secret docker-registry acr-pull-secret \
-    --docker-server="<myregistry>.azurecr.io" \
-    --docker-username="<acr-token-name>" \
-    --docker-password="<acr-token-password>"
+    --docker-server="myregistry.azurecr.io" \
+    --docker-username="my-acr-pull-token" \
+    --docker-password="my-acr-pull-password"
 ```
 
 #### Loading models from Azure Blob Storage
