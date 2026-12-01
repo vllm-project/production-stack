@@ -45,7 +45,7 @@ servingEngineSpec:
     repository: "lmcache/vllm-openai"
     # -- The tag of the model
     tag: "latest"
-    # -- Name of secret with credentials to private container repository
+    # -- Name of secret with credentials to private container repository (e.g. ACR, ECR, GAR)
     imagePullSecret: ""
     # -- The URL of the model
     modelURL: "mistralai/Mistral-7B-Instruct-v0.2"
@@ -210,6 +210,19 @@ servingEngineSpec:
     #       AWS_ACCESS_KEY_ID: <base64-encoded-value>
     #       AWS_SECRET_ACCESS_KEY: <base64-encoded-value>
     #       AWS_ENDPOINT_URL: <base64-encoded-value>
+    #
+    #   Or for Azure Blob Storage with Run:ai Model Streamer (`modelURL: "az://<container>/<model-path>"`,
+    #   `vllmConfig.extraArgs: ["--load-format", "runai_streamer"]`), set `name: azure-blob-config`
+    #   with a Secret such as:
+    #     apiVersion: v1
+    #     kind: Secret
+    #     metadata:
+    #       name: azure-blob-config
+    #       namespace: vllm
+    #     stringData:
+    #       AZURE_STORAGE_ACCOUNT_NAME: <storage-account-name>
+    #       # Uses DefaultAzureCredential (AKS Workload Identity / Managed Identity),
+    #       # or optionally provide AZURE_STORAGE_SAS_TOKEN for user-delegation SAS.
     # -- The environment variables to set in the container, e.g., your HF_TOKEN
     env: []
     # -- Affinity configuration
