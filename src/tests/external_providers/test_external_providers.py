@@ -223,6 +223,42 @@ class TestExternalProviderManagerRegister:
         with pytest.raises(ValueError, match="nonexistent-type"):
             manager.register(make_provider_config(type_="nonexistent-type"))
 
+    @pytest.mark.parametrize("reverse", [False, True])
+    @pytest.mark.parametrize("alias_is_model_id", [False, True])
+    def test_conflicting_names_within_provider_raise(
+        self, manager, openai_config, reverse, alias_is_model_id
+    ):
+        # The registry keeps the last mapping, but the adapter resolves the
+        # first match. Accepting either collision can route to the wrong model.
+        conflicting_name = "model-b" if alias_is_model_id else "shared-alias"
+        models = [
+            ExternalModelConfig(id="model-a", aliases=[conflicting_name]),
+            ExternalModelConfig(
+                id="model-b",
+                aliases=[] if alias_is_model_id else [conflicting_name],
+            ),
+        ]
+        openai_config.models = models[::-1] if reverse else models
+
+        with pytest.raises(ValueError, match=conflicting_name):
+            manager.register(openai_config)
+
+    def test_repeated_names_for_same_model_are_allowed(self, manager, openai_config):
+        openai_config.models = [
+            ExternalModelConfig(id="model-a", aliases=["model-a", "alias", "alias"]),
+            ExternalModelConfig(id="model-a", aliases=["another-alias"]),
+        ]
+        manager.register(openai_config)
+
+        assert set(manager.get_all_external_model_ids()) == {
+            "model-a",
+            "alias",
+            "another-alias",
+        }
+        for model_id in manager.get_all_external_model_ids():
+            assert manager.get_canonical_model_id(model_id) == "model-a"
+            assert openai_config.resolve_model_id(model_id) == "model-a"
+
     def test_conflicting_model_id_across_providers_raises(self, manager, monkeypatch):
         monkeypatch.setenv("KEY_A", "sk-a")
         monkeypatch.setenv("KEY_B", "sk-b")

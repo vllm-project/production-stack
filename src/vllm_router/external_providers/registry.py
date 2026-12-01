@@ -89,11 +89,16 @@ class ExternalProviderManager:
         Register a model ID in the model index.
         """
         if model_id in self._model_index:
-            existing_provider = self._model_index[model_id][0]
+            existing_provider, _, existing_canonical_id = self._model_index[model_id]
             if existing_provider != provider_name:
                 raise ValueError(
                     f"Model ID '{model_id}' from provider '{provider_name}' "
                     f"conflicts with same model ID from provider '{existing_provider}'"
+                )
+            if existing_canonical_id != canonical_id:
+                raise ValueError(
+                    f"Model ID or alias '{model_id}' from provider '{provider_name}' "
+                    f"maps to both '{existing_canonical_id}' and '{canonical_id}'"
                 )
         self._model_index[model_id] = (provider_name, adapter, canonical_id)
 
