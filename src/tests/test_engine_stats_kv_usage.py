@@ -30,6 +30,8 @@ def test_legacy_gpu_cache_usage_perc_is_still_read():
 def test_num_requests_swapped_is_read():
     stats = EngineStats.from_vllm_scrape(SWAPPED_SCRAPE)
     assert stats.num_requests_swapped == 2
+    # The scrape value is a float; the field contract is int.
+    assert isinstance(stats.num_requests_swapped, int)
 
 
 def test_num_requests_swapped_defaults_to_zero_when_absent():

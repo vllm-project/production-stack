@@ -73,6 +73,7 @@ def log_stats(app: FastAPI, interval: int = 10):
                 logstr += (
                     f" Engine Stats: Running Requests: {es.num_running_requests}, "
                     f"Queued Requests: {es.num_queuing_requests}, "
+                    f"Swapped Requests: {es.num_requests_swapped}, "
                     f"GPU Cache Hit Rate: {es.gpu_prefix_cache_hit_rate:.2f}\n"
                 )
                 gpu_prefix_cache_hit_rate.labels(server=url).set(
@@ -95,7 +96,6 @@ def log_stats(app: FastAPI, interval: int = 10):
                     f"Avg ITL: {rs.avg_itl}, "
                     f"Prefill Requests: {rs.in_prefill_requests}, "
                     f"Decoding Requests: {rs.in_decoding_requests}, "
-                    f"Swapped Requests: {rs.num_swapped_requests}, "
                     f"Finished: {rs.finished_requests}, "
                     f"Uptime: {rs.uptime:.2f} sec\n"
                 )

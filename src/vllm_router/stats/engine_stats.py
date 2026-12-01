@@ -70,7 +70,7 @@ class EngineStats:
                 elif sample.name == "vllm:num_requests_waiting":
                     num_queuing_reqs = sample.value
                 elif sample.name == "vllm:num_requests_swapped":
-                    num_requests_swapped = sample.value
+                    num_requests_swapped = int(sample.value)
                 elif sample.name == "vllm:gpu_prefix_cache_hit_rate":
                     gpu_prefix_cache_hit_rate = sample.value
                 elif sample.name == "vllm:gpu_prefix_cache_hits_total":
