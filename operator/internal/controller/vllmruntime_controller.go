@@ -274,6 +274,16 @@ func (r *VLLMRuntimeReconciler) Reconcile(
 		found,
 	)
 	if err != nil && errors.IsNotFound(err) {
+		// Engines without a cache server address would come up attached to
+		// nothing, so report the problem instead of creating them. Setting
+		// the address changes the spec, which triggers the next reconcile.
+		if lmcacheHostMissing(vllmRuntime) {
+			if err := r.updateStatus(ctx, vllmRuntime, nil); err != nil {
+				log.Error(err, "Failed to update VLLMRuntime status")
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{}, nil
+		}
 		// Define a new deployment
 		dep := r.deploymentForVLLMRuntime(vllmRuntime)
 		log.Info(
@@ -303,7 +313,36 @@ func (r *VLLMRuntimeReconciler) Reconcile(
 	}
 
 	// Update the deployment if needed
-	if r.deploymentNeedsUpdate(ctx, found, vllmRuntime) {
+	if lmcacheHostMissing(vllmRuntime) {
+		// The pod template cannot be rendered without a cache server address.
+		// Leave the running engines alone, whatever connector they use, and
+		// let updateStatus report the problem. Replicas are not part of the
+		// template, so scaling and autoscaling keep working.
+		if replicas := vllmRuntime.Spec.DeploymentConfig.Replicas; *found.Spec.Replicas != replicas {
+			log.Info(
+				"Scaling Deployment; the rest of it is held until the LMCache cache server address is set",
+				"Deployment.Namespace",
+				found.Namespace,
+				"Deployment.Name",
+				found.Name,
+				"replicas",
+				replicas,
+			)
+			found.Spec.Replicas = &replicas
+			if err := r.Update(ctx, found); err != nil {
+				log.Error(
+					err,
+					"Failed to scale Deployment",
+					"Deployment.Namespace",
+					found.Namespace,
+					"Deployment.Name",
+					found.Name,
+				)
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{Requeue: true}, nil
+		}
+	} else if r.deploymentNeedsUpdate(ctx, found, vllmRuntime) {
 		log.Info(
 			"Updating Deployment",
 			"Deployment.Namespace",
@@ -450,6 +489,65 @@ type kvTransferConfig struct {
 // Multiprocess too; only an explicit InProcess keeps the cache in process.
 func isLMCacheMultiprocess(vllmRuntime *productionstackv1alpha1.VLLMRuntime) bool {
 	return vllmRuntime.Spec.LMCacheConfig.Mode != productionstackv1alpha1.LMCacheModeInProcess
+}
+
+// lmcacheHostMissing reports whether a runtime attaches to a CacheServer but
+// names none. The connector would then fall back to tcp://localhost, where
+// nothing listens in an engine pod. Runtimes created before lmCacheConfig.mode
+// existed read back in this state, because the API server fills in the
+// Multiprocess default.
+//
+// The address may also come from extraConfig, which overrides the generated
+// entries: lmcache.mp.host, lmcache.mp.server_urls for several servers, or
+// lmcache.mp.autostart, with which the engine starts a server of its own.
+func lmcacheHostMissing(vllmRuntime *productionstackv1alpha1.VLLMRuntime) bool {
+	lmCache := vllmRuntime.Spec.LMCacheConfig
+	if !lmCache.Enabled || !isLMCacheMultiprocess(vllmRuntime) {
+		return false
+	}
+
+	extra := lmCache.Multiprocess.ExtraConfig
+	if strings.TrimSpace(extra["lmcache.mp.server_urls"]) != "" {
+		return false
+	}
+	if autostart, err := strconv.ParseBool(extra["lmcache.mp.autostart"]); err == nil && autostart {
+		return false
+	}
+	// An extraConfig entry replaces the generated one, even with an empty value.
+	host, overridden := extra["lmcache.mp.host"]
+	if !overridden {
+		host = lmCache.Multiprocess.Host
+	}
+	return strings.TrimSpace(host) == ""
+}
+
+// setLMCacheCondition records on latest whether the LMCache configuration of
+// vr, the object that was reconciled, can be rendered. It reports whether the
+// condition changed.
+func setLMCacheCondition(latest, vr *productionstackv1alpha1.VLLMRuntime) bool {
+	conditions := &latest.Status.Conditions
+	if !vr.Spec.LMCacheConfig.Enabled {
+		return meta.RemoveStatusCondition(
+			conditions, productionstackv1alpha1.ConditionLMCacheConfigured,
+		)
+	}
+
+	condition := metav1.Condition{
+		Type:               productionstackv1alpha1.ConditionLMCacheConfigured,
+		Status:             metav1.ConditionTrue,
+		Reason:             productionstackv1alpha1.ReasonLMCacheConfigValid,
+		Message:            "The LMCache configuration is rendered into the engine pods.",
+		ObservedGeneration: vr.Generation,
+	}
+	if lmcacheHostMissing(vr) {
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = productionstackv1alpha1.ReasonMultiprocessHostMissing
+		condition.Message = "lmCacheConfig.mode is Multiprocess but " +
+			"lmCacheConfig.multiprocess.host is empty, so the engine pods are " +
+			"not created or updated. Set multiprocess.host to the CacheServer's " +
+			"address, or set mode: InProcess to keep the cache in the engine."
+	}
+	return meta.SetStatusCondition(conditions, condition)
 }
 
 // lmcacheKVTransferConfig renders the --kv-transfer-config value for a runtime.
@@ -1306,7 +1404,8 @@ func findVolumeMountByName(mounts []corev1.VolumeMount, name string) *corev1.Vol
 	return nil
 }
 
-// updateStatus updates the status of the VLLMRuntime
+// updateStatus updates the status of the VLLMRuntime. dep is nil when there is
+// no Deployment because the spec cannot be rendered.
 func (r *VLLMRuntimeReconciler) updateStatus(
 	ctx context.Context,
 	vr *productionstackv1alpha1.VLLMRuntime,
@@ -1321,6 +1420,26 @@ func (r *VLLMRuntimeReconciler) updateStatus(
 
 		// Update the status fields
 		latestVR.Status.LastUpdated = metav1.Now()
+
+		if setLMCacheCondition(latestVR, vr) && lmcacheHostMissing(vr) {
+			// Logged on the transition only, since every reconcile gets here.
+			log.FromContext(ctx).Info(
+				"LMCache Multiprocess mode has no cache server address; leaving the engine pods as they are",
+				"VLLMRuntime.Namespace",
+				vr.Namespace,
+				"VLLMRuntime.Name",
+				vr.Name,
+			)
+		}
+
+		if dep == nil {
+			latestVR.Status.ModelStatus = "NotReady"
+			latestVR.Status.Replicas = 0
+			latestVR.Status.AvailableReplicas = 0
+			latestVR.Status.UpdatedReplicas = 0
+			latestVR.Status.UnavailableReplicas = 0
+			return r.Status().Update(ctx, latestVR)
+		}
 
 		// Update model status based on deployment status
 		if dep.Status.AvailableReplicas == *dep.Spec.Replicas &&

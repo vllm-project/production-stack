@@ -114,12 +114,12 @@ of the engines' GPU memory over CUDA IPC. This requires:
   ``lmcache/vllm-openai:v0.5.5``.
 
 .. note::
-   A ``CacheServer`` always runs ``lmcache server``. The standalone
-   ``lmcache_server`` backend it used to run was removed from LMCache in
-   0.5.7rc2, together with the ``lm://`` connector, so an in-process
-   ``remoteUrl`` of the form ``lm://<cacheserver>`` no longer has a server to
-   reach. Move such runtimes to ``mode: Multiprocess``, as in the samples
-   below.
+   A ``CacheServer`` runs ``lmcache server`` unless it sets ``mode: Legacy``.
+   Legacy runs the standalone ``lmcache_server`` backend, which in-process
+   engines reach with a ``remoteUrl`` of the form ``lm://<cacheserver>:80``.
+   LMCache removed that backend and the ``lm://`` connector in 0.5.7rc2, so
+   Legacy needs an image with LMCache 0.5.6 or older. If you are upgrading the
+   operator, read `Upgrading the Operator`_ first.
 
 Deploying the Stack
 -------------------
@@ -282,6 +282,11 @@ The router needs no LMCache settings. Its ``k8sLabelSelector``,
 Field Reference
 ---------------
 
+**CacheServer** ``spec.mode``: ``Multiprocess`` (the default) runs
+``lmcache server`` and publishes ``spec.port`` and the metrics port on the
+Service. ``Legacy`` runs ``lmcache_server``, publishes port 80 on the Service,
+and ignores ``spec.multiprocess``.
+
 **CacheServer** ``spec.multiprocess`` (one field per ``lmcache server`` flag;
 fields left out keep the server's own default):
 
@@ -369,7 +374,11 @@ fields left out keep the server's own default):
    * - ``multiprocess.host``
      - none
      - Cache server address with scheme, for example
-       ``tcp://<cacheserver>.<namespace>.svc.cluster.local``.
+       ``tcp://<cacheserver>.<namespace>.svc.cluster.local``. Required, unless
+       ``extraConfig`` sets ``lmcache.mp.host``, ``lmcache.mp.server_urls`` or
+       ``lmcache.mp.autostart``. Without an address the operator leaves the
+       engine pods as they are and sets the ``LMCacheConfigured`` condition to
+       ``False``.
    * - ``multiprocess.port``
      - ``9000``
      - The ``CacheServer``'s ``spec.port``.
@@ -409,10 +418,86 @@ than its GPU holds. Choose multiprocess mode when the cache must survive
 engine restarts or be shared by several engines.
 
 .. note::
-   Runtimes created before ``mode`` existed used in-process LMCache. After an
-   upgrade they read back as ``Multiprocess``, the new default, and roll onto
-   the ``LMCacheMPConnector``. Add ``mode: InProcess`` to such a runtime
-   before upgrading the operator to keep its in-process cache.
+   Runtimes created before ``mode`` existed used in-process LMCache, and read
+   back as ``Multiprocess`` after an upgrade. See `Upgrading the Operator`_.
+   The ``LMCacheConnectorV1`` connector imports
+   ``lmcache.integration.vllm.vllm_v1_adapter``, which the ``lmcache`` package
+   ships up to 0.5.6. Later images need the separate ``lmcache_inprocess``
+   package.
+
+Upgrading the Operator
+----------------------
+
+This applies to ``CacheServer`` objects, and ``VLLMRuntime`` objects with
+``lmCacheConfig.enabled: true``, created by an operator from before
+``mode`` existed. Objects with LMCache off are not affected.
+
+The API server fills in ``mode: Multiprocess`` on these objects as soon as the
+new CRDs are installed. If you do nothing:
+
+- **Runtimes keep their running pods.** They name no cache server, so the
+  operator leaves the Deployment's pod template alone, applies replica
+  changes only, and sets the ``LMCacheConfigured`` condition to ``False``.
+  Other changes to the runtime wait until the mode or the address is set.
+- **Cache servers switch to** ``lmcache server``, and their Service moves from
+  port 80 to ``spec.port`` and the metrics port. The pod needs the image and
+  settings under *Moving to multiprocess mode* below. In-process engines lose
+  their ``lm://<cacheserver>:80`` backend.
+
+To choose instead, install the CRDs first. ``mode`` cannot be set earlier: the
+old CRDs do not know the field, and the API server drops it. Do not apply
+``operator/config/default.yaml`` yet, as it installs the CRDs and the new
+operator together.
+
+1. **Install the new CRDs.** The old operator keeps running and ignores the
+   new fields.
+
+   .. code-block:: bash
+
+      kubectl apply --server-side --force-conflicts -f operator/config/crd/bases/
+
+2. **Set the mode** on every affected object. To keep what it runs today:
+
+   .. code-block:: bash
+
+      kubectl patch vllmruntime <name> --type merge \
+        -p '{"spec":{"lmCacheConfig":{"mode":"InProcess"}}}'
+      kubectl patch cacheserver <name> --type merge \
+        -p '{"spec":{"mode":"Legacy"}}'
+
+   Add the fields to your manifests too, so that recreating or replacing the
+   objects keeps them.
+
+3. **Upgrade the operator.** Objects set to ``InProcess`` and ``Legacy`` keep
+   their pods and Services.
+
+   .. code-block:: bash
+
+      kubectl apply --server-side --force-conflicts -f operator/config/default.yaml
+
+4. **Check for runtimes that were missed:**
+
+   .. code-block:: bash
+
+      kubectl get vllmruntime -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,LMCACHE:.status.conditions[?(@.type=="LMCacheConfigured")].reason'
+
+   ``MultiprocessHostMissing`` marks a runtime that is being held.
+
+**Moving to multiprocess mode.** When ready, change the ``CacheServer`` and the
+runtimes that use it together:
+
+- **Image:** LMCache 0.5.5 or newer, the same on both. ``lmcache server``
+  needs 0.4.3, the ``lmcache_driven`` transfer mode 0.5.0 and ``isolatedIpc``
+  0.5.5.
+- **Port:** an existing ``CacheServer`` keeps its stored ``port``, 8000 unless
+  you chose another, while ``multiprocess.port`` on the runtime defaults to
+  9000. Set both to the same number.
+- **GPU visibility** on the ``CacheServer``: ``runtimeClassName: nvidia`` and
+  ``NVIDIA_VISIBLE_DEVICES=all`` in ``env``.
+- **IPC:** ``multiprocess.isolatedIpc: true`` on both, or ``hostIPC: true`` on
+  both.
+- **Address:** ``multiprocess.host`` on the runtime. ``remoteUrl`` and the
+  offloading buffer sizes are ignored in this mode.
 
 Sizing
 ------

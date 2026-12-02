@@ -98,11 +98,26 @@ spec:
                 - name
                 - registry
                 type: object
+              mode:
+                default: Multiprocess
+                description: |-
+                  Mode selects the server the pod runs.
+
+                  Multiprocess, the default, runs `lmcache server`, configured by the
+                  multiprocess block, for engines in lmCacheConfig.mode Multiprocess.
+                  Legacy runs the lmcache_server remote backend, which in-process engines
+                  reach through an lm:// remoteUrl. Legacy needs an image with LMCache
+                  0.5.6 or older: 0.5.7rc2 removed that server and the lm:// connector.
+                enum:
+                - Legacy
+                - Multiprocess
+                type: string
               multiprocess:
                 default: {}
                 description: |-
                   Multiprocess configures the `lmcache server` process. The block may be
-                  left out, in which case every flag takes its default.
+                  left out, in which case every flag takes its default. Multiprocess mode
+                  only.
                 properties:
                   chunkSize:
                     default: 256
@@ -232,8 +247,10 @@ spec:
               port:
                 default: 9000
                 description: |-
-                  Port is the ZMQ port the cache server listens on and the Service
-                  exposes. Engines reach it through lmCacheConfig.multiprocess.port.
+                  Port is the port the cache server listens on. In Multiprocess mode it is
+                  the ZMQ port, published on the Service under the same number; engines
+                  reach it through lmCacheConfig.multiprocess.port. In Legacy mode the
+                  Service publishes it as port 80.
                 format: int32
                 maximum: 65535
                 minimum: 1
@@ -3090,12 +3107,12 @@ spec:
                     description: |-
                       Mode selects where the KV cache lives.
 
-                      InProcess keeps the cache inside the engine process (LMCacheConnectorV1),
-                      offloading to CPU memory, local disk and an optional remote backend; it
-                      is configured by the cpuOffloadingBufferSize, diskOffloadingBufferSize,
-                      remoteUrl and remoteSerde fields. Multiprocess hands the cache to a
-                      CacheServer running `lmcache server`, reached through the
-                      LMCacheMPConnector and configured by the multiprocess block.
+                      Multiprocess, the default, hands the cache to a CacheServer running
+                      `lmcache server`, reached through the LMCacheMPConnector and configured
+                      by the multiprocess block. InProcess keeps the cache inside the engine
+                      process (LMCacheConnectorV1), offloading to CPU memory, local disk and an
+                      optional remote backend; it is configured by the cpuOffloadingBufferSize,
+                      diskOffloadingBufferSize, remoteUrl and remoteSerde fields.
                     enum:
                     - InProcess
                     - Multiprocess
@@ -3118,7 +3135,10 @@ spec:
                       host:
                         description: |-
                           Host is the cache server address, including scheme, for example
-                          tcp://cacheserver-sample.default.svc.cluster.local.
+                          tcp://cacheserver-sample.default.svc.cluster.local. Required in
+                          Multiprocess mode unless extraConfig names the server; without an
+                          address the operator does not render the engines, leaves an existing
+                          Deployment's pods as they are, and reports it in status.conditions.
                         type: string
                       isolatedIpc:
                         description: |-
@@ -3317,6 +3337,69 @@ spec:
                 description: Number of pods that are ready and serving traffic
                 format: int32
                 type: integer
+              conditions:
+                description: |-
+                  Conditions report problems the operator cannot resolve on its own.
+                  LMCacheConfigured is False when the LMCache configuration cannot be
+                  rendered, in which case the engine pods are left as they are.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               lastUpdated:
                 description: Last updated timestamp
                 format: date-time

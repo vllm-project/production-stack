@@ -669,3 +669,103 @@ func TestVLLMRuntimeMultiprocessStableWithInProcessDefaults(t *testing.T) {
 		t.Error("multiprocess runtime with in-process API defaults reported as drift")
 	}
 }
+
+// TestCacheServerLegacyMatchesMain checks that Legacy mode renders what the
+// operator rendered before CacheServer had a mode. The live objects below are
+// the ones that operator created, as the API server returns them, so setting
+// mode: Legacy on an existing CacheServer must not roll its pod or touch its
+// Service.
+func TestCacheServerLegacyMatchesMain(t *testing.T) {
+	cs := &productionstackv1alpha1.CacheServer{
+		Spec: productionstackv1alpha1.CacheServerSpec{
+			Mode: productionstackv1alpha1.CacheServerModeLegacy,
+			Port: 8000, Replicas: 1, DeploymentStrategy: "RollingUpdate",
+			// Filled in by the API server on every CacheServer; Legacy must
+			// ignore it.
+			Multiprocess: productionstackv1alpha1.MultiprocessSpec{
+				TransferMode: "lmcache_driven", L1SizeGB: 10, EvictionPolicy: "LRU",
+				ChunkSize: 256, HTTPPort: 8080,
+			},
+		},
+	}
+	cs.Name, cs.Namespace = "cache", "default"
+
+	wantCommand := []string{"/opt/venv/bin/lmcache_server", "0.0.0.0", "8000"}
+	if got := cacheServerCommand(cs); !reflect.DeepEqual(got, wantCommand) {
+		t.Errorf("legacy command:\n got %v\nwant %v", got, wantCommand)
+	}
+	wantPorts := []corev1.ContainerPort{{
+		Name: "http", ContainerPort: 8000, Protocol: corev1.ProtocolTCP,
+	}}
+	if got := cacheServerContainerPorts(cs); !reflect.DeepEqual(got, wantPorts) {
+		t.Errorf("legacy container ports:\n got %+v\nwant %+v", got, wantPorts)
+	}
+	liveService := []corev1.ServicePort{{
+		Name: "http", Port: 80, TargetPort: intstr.FromInt32(8000), Protocol: corev1.ProtocolTCP,
+	}}
+	if servicePortsDiffer(liveService, cacheServerServicePorts(cs)) {
+		t.Errorf("legacy Service ports changed: %+v", cacheServerServicePorts(cs))
+	}
+
+	r := &CacheServerReconciler{Scheme: newTestScheme()}
+	live := roundTrip(t, r.deploymentForCacheServer(cs))
+	if r.deploymentNeedsUpdate(live, cs) {
+		t.Error("unchanged legacy CacheServer reported as drift")
+	}
+	cs.Spec.Mode = productionstackv1alpha1.CacheServerModeMultiprocess
+	if !r.deploymentNeedsUpdate(live, cs) {
+		t.Error("switch from Legacy to Multiprocess not detected")
+	}
+	if !servicePortsDiffer(liveService, cacheServerServicePorts(cs)) {
+		t.Error("switch from Legacy to Multiprocess left the Service on port 80")
+	}
+}
+
+// TestLMCacheHostMissing covers which runtimes the operator refuses to render.
+func TestLMCacheHostMissing(t *testing.T) {
+	const host = "tcp://cacheserver.default.svc.cluster.local"
+	cases := []struct {
+		name  string
+		edit  func(*productionstackv1alpha1.LMCacheConfig)
+		wants bool
+	}{
+		{"host set", func(c *productionstackv1alpha1.LMCacheConfig) { c.Multiprocess.Host = host }, false},
+		{"no host", func(c *productionstackv1alpha1.LMCacheConfig) {}, true},
+		{"blank host", func(c *productionstackv1alpha1.LMCacheConfig) { c.Multiprocess.Host = "  " }, true},
+		{"empty mode, no host", func(c *productionstackv1alpha1.LMCacheConfig) { c.Mode = "" }, true},
+		{"LMCache off", func(c *productionstackv1alpha1.LMCacheConfig) { c.Enabled = false }, false},
+		{"in process", func(c *productionstackv1alpha1.LMCacheConfig) {
+			c.Mode = productionstackv1alpha1.LMCacheModeInProcess
+		}, false},
+		{"host in extraConfig", func(c *productionstackv1alpha1.LMCacheConfig) {
+			c.Multiprocess.ExtraConfig = map[string]string{"lmcache.mp.host": host}
+		}, false},
+		{"host blanked by extraConfig", func(c *productionstackv1alpha1.LMCacheConfig) {
+			c.Multiprocess.Host = host
+			c.Multiprocess.ExtraConfig = map[string]string{"lmcache.mp.host": ""}
+		}, true},
+		{"server_urls in extraConfig", func(c *productionstackv1alpha1.LMCacheConfig) {
+			c.Multiprocess.ExtraConfig = map[string]string{"lmcache.mp.server_urls": host + ":9000"}
+		}, false},
+		{"autostart", func(c *productionstackv1alpha1.LMCacheConfig) {
+			c.Multiprocess.ExtraConfig = map[string]string{"lmcache.mp.autostart": "true"}
+		}, false},
+		{"autostart off", func(c *productionstackv1alpha1.LMCacheConfig) {
+			c.Multiprocess.ExtraConfig = map[string]string{"lmcache.mp.autostart": "false"}
+		}, true},
+		{"unrelated extraConfig", func(c *productionstackv1alpha1.LMCacheConfig) {
+			c.Multiprocess.ExtraConfig = map[string]string{"lmcache.mp.mq_timeout": "60"}
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := mpRuntime()
+			rt.Spec.LMCacheConfig.Multiprocess.Host = ""
+			rt.Spec.LMCacheConfig.Multiprocess.ExtraConfig = nil
+			tc.edit(&rt.Spec.LMCacheConfig)
+			if got := lmcacheHostMissing(rt); got != tc.wants {
+				t.Errorf("lmcacheHostMissing = %v, want %v", got, tc.wants)
+			}
+		})
+	}
+}

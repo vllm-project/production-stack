@@ -89,8 +89,9 @@ func (r *CacheServerReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, err
 	}
 
-	// Keep the Service ports in step with spec.port and multiprocess.httpPort,
-	// including Services created by an older operator that published port 80.
+	// Keep the Service ports in step with spec.mode, spec.port and
+	// multiprocess.httpPort, including Services created by an older operator
+	// that published port 80.
 	if expectedPorts := cacheServerServicePorts(cacheServer); servicePortsDiffer(foundService.Spec.Ports, expectedPorts) {
 		log.Info("Updating Service ports", "Service.Namespace", foundService.Namespace, "Service.Name", foundService.Name)
 		foundService.Spec.Ports = expectedPorts
@@ -144,10 +145,26 @@ func (r *CacheServerReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	return ctrl.Result{}, nil
 }
 
-// cacheServerCommand builds the `lmcache server` command for a CacheServer
-// from Spec.Multiprocess. The server always binds 0.0.0.0 so the Service can
-// reach it from other pods.
+// isLegacyCacheServer reports whether the CacheServer runs the lmcache_server
+// remote backend. Multiprocess is the API default, so an empty mode, from an
+// object that bypassed defaulting, counts as Multiprocess.
+func isLegacyCacheServer(cs *productionstackv1alpha1.CacheServer) bool {
+	return cs.Spec.Mode == productionstackv1alpha1.CacheServerModeLegacy
+}
+
+// cacheServerCommand builds the container command. In Multiprocess mode it is
+// `lmcache server`, configured from Spec.Multiprocess. In Legacy mode it is the
+// lmcache_server command the operator rendered before modes existed. Both bind
+// 0.0.0.0 so the Service can reach the server from other pods.
 func cacheServerCommand(cs *productionstackv1alpha1.CacheServer) []string {
+	if isLegacyCacheServer(cs) {
+		return []string{
+			"/opt/venv/bin/lmcache_server",
+			"0.0.0.0",
+			fmt.Sprintf("%d", cs.Spec.Port),
+		}
+	}
+
 	mp := cs.Spec.Multiprocess
 
 	// --l1-size-gb and --eviction-policy are required by the server, so fall
@@ -219,8 +236,20 @@ func cacheServerCommand(cs *productionstackv1alpha1.CacheServer) []string {
 }
 
 // cacheServerContainerPorts lists the ports the cache server container exposes:
-// the ZMQ port engines connect to, and the HTTP frontend for metrics.
+// the ZMQ port engines connect to, and the HTTP frontend for metrics. Legacy
+// mode exposes the single port, under the name, that it had before modes
+// existed, so that setting the mode on an older CacheServer rolls nothing.
 func cacheServerContainerPorts(cs *productionstackv1alpha1.CacheServer) []corev1.ContainerPort {
+	if isLegacyCacheServer(cs) {
+		return []corev1.ContainerPort{
+			{
+				Name:          "http",
+				ContainerPort: cs.Spec.Port,
+				Protocol:      corev1.ProtocolTCP,
+			},
+		}
+	}
+
 	ports := []corev1.ContainerPort{
 		{
 			Name:          "zmq",
@@ -478,8 +507,20 @@ func (r *CacheServerReconciler) updateStatus(ctx context.Context, cs *production
 // cacheServerServicePorts lists the ports the CacheServer Service publishes.
 // The ZMQ port is published on its own number, so the port in the engine's
 // lmcache.mp.port matches the port in the spec, and the HTTP frontend is
-// published alongside it.
+// published alongside it. Legacy mode publishes port 80, which lm:// remote
+// URLs use.
 func cacheServerServicePorts(cs *productionstackv1alpha1.CacheServer) []corev1.ServicePort {
+	if isLegacyCacheServer(cs) {
+		return []corev1.ServicePort{
+			{
+				Name:       "http",
+				Port:       80,
+				TargetPort: intstr.FromInt32(cs.Spec.Port),
+				Protocol:   corev1.ProtocolTCP,
+			},
+		}
+	}
+
 	ports := []corev1.ServicePort{
 		{
 			Name:       "zmq",

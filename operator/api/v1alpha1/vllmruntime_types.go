@@ -330,7 +330,10 @@ const (
 // fields become kv_connector_extra_config entries under the lmcache.mp. prefix.
 type MPConnectorConfig struct {
 	// Host is the cache server address, including scheme, for example
-	// tcp://cacheserver-sample.default.svc.cluster.local.
+	// tcp://cacheserver-sample.default.svc.cluster.local. Required in
+	// Multiprocess mode unless extraConfig names the server; without an
+	// address the operator does not render the engines, leaves an existing
+	// Deployment's pods as they are, and reports it in status.conditions.
 	Host string `json:"host,omitempty"`
 
 	// Port is the cache server ZMQ port.
@@ -445,7 +448,30 @@ type VLLMRuntimeStatus struct {
 
 	// Label selector for pods (used by scale subresource for HPA AverageValue)
 	Selector string `json:"selector,omitempty"`
+
+	// Conditions report problems the operator cannot resolve on its own.
+	// LMCacheConfigured is False when the LMCache configuration cannot be
+	// rendered, in which case the engine pods are left as they are.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
+
+const (
+	// ConditionLMCacheConfigured reports whether the LMCache configuration of
+	// a VLLMRuntime can be rendered. It is absent while LMCache is disabled.
+	ConditionLMCacheConfigured = "LMCacheConfigured"
+
+	// ReasonMultiprocessHostMissing is the reason for a False
+	// LMCacheConfigured condition: Multiprocess mode without a cache server
+	// address.
+	ReasonMultiprocessHostMissing = "MultiprocessHostMissing"
+
+	// ReasonLMCacheConfigValid is the reason for a True LMCacheConfigured
+	// condition.
+	ReasonLMCacheConfigValid = "ConfigValid"
+)
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

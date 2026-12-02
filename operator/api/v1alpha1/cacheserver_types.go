@@ -29,8 +29,21 @@ type CacheServerSpec struct {
 	// Image configuration for the cache server
 	Image ImageSpec `json:"image"`
 
-	// Port is the ZMQ port the cache server listens on and the Service
-	// exposes. Engines reach it through lmCacheConfig.multiprocess.port.
+	// Mode selects the server the pod runs.
+	//
+	// Multiprocess, the default, runs `lmcache server`, configured by the
+	// multiprocess block, for engines in lmCacheConfig.mode Multiprocess.
+	// Legacy runs the lmcache_server remote backend, which in-process engines
+	// reach through an lm:// remoteUrl. Legacy needs an image with LMCache
+	// 0.5.6 or older: 0.5.7rc2 removed that server and the lm:// connector.
+	// +kubebuilder:validation:Enum=Legacy;Multiprocess
+	// +kubebuilder:default=Multiprocess
+	Mode CacheServerMode `json:"mode,omitempty"`
+
+	// Port is the port the cache server listens on. In Multiprocess mode it is
+	// the ZMQ port, published on the Service under the same number; engines
+	// reach it through lmCacheConfig.multiprocess.port. In Legacy mode the
+	// Service publishes it as port 80.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
 	// +kubebuilder:default=9000
@@ -49,7 +62,8 @@ type CacheServerSpec struct {
 	DeploymentStrategy string `json:"deploymentStrategy"`
 
 	// Multiprocess configures the `lmcache server` process. The block may be
-	// left out, in which case every flag takes its default.
+	// left out, in which case every flag takes its default. Multiprocess mode
+	// only.
 	// +kubebuilder:default={}
 	Multiprocess MultiprocessSpec `json:"multiprocess,omitempty"`
 
@@ -77,6 +91,17 @@ type CacheServerSpec struct {
 	// RuntimeClass (commonly "nvidia"). Empty leaves the node default.
 	RuntimeClassName string `json:"runtimeClassName,omitempty"`
 }
+
+// CacheServerMode selects the server a CacheServer runs.
+type CacheServerMode string
+
+const (
+	// CacheServerModeLegacy runs the lmcache_server remote backend.
+	CacheServerModeLegacy CacheServerMode = "Legacy"
+
+	// CacheServerModeMultiprocess runs `lmcache server`.
+	CacheServerModeMultiprocess CacheServerMode = "Multiprocess"
+)
 
 // MultiprocessSpec configures the `lmcache server` multiprocess cache server.
 // Each field maps to one command line flag; empty fields are left off the
