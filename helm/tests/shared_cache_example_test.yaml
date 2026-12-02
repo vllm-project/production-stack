@@ -1,0 +1,11 @@
+suite: test shared cache tutorial example
+templates:
+  - deployment-cache-server.yaml
+values:
+  - ../../tutorials/assets/values-06-shared-storage.yaml
+tests:
+  - it: should render the cache server image declared by the shared storage example
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: lmcache/vllm-openai:latest-nightly

@@ -56,8 +56,9 @@ cacheserverSpec:
   servicePort: 81
   serde: "naive"
 
-  repository: "lmcache/vllm-openai"
-  tag: "latest"
+  image:
+    repository: "lmcache/vllm-openai"
+    tag: "latest-nightly"
   resources:
     requests:
       cpu: "4"
