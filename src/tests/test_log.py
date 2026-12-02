@@ -1,5 +1,8 @@
+import copy
 import json
 import logging
+import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from starlette.datastructures import Headers, MutableHeaders
@@ -208,6 +211,110 @@ class TestTokenRedactionFilter:
         assert log_record.args[0]["authorization"] == "Bearer ****"
         assert log_record.args[0]["x-api-key"] == "sk-a****"
         assert log_record.args[0]["cookie"] == "sess****"
+
+
+class TestCustomFormatter:
+    @staticmethod
+    def make_record(level=logging.INFO, payload="message"):
+        exc_info = None
+        if payload == "exception":
+            try:
+                raise ValueError("invalid request")
+            except ValueError:
+                exc_info = sys.exc_info()
+        return logging.LogRecord(
+            name="test.router",
+            level=level,
+            pathname="router.py",
+            lineno=42,
+            msg="Routing %s to %s",
+            args=("请求", "http://engine:8000"),
+            exc_info=exc_info,
+            sinfo=(
+                "Stack (most recent call last):\n  test stack"
+                if payload == "stack"
+                else None
+            ),
+        )
+
+    @pytest.mark.parametrize("level", [10, 20, 30, 40, 50, 35])
+    @pytest.mark.parametrize("payload", ["message", "exception", "stack"])
+    def test_matches_standard_formatter(self, level, payload):
+        record = self.make_record(level, payload)
+        reference = logging.Formatter(log.CustomFormatter.FORMATS.get(level))
+        assert log.CustomFormatter().format(copy.copy(record)) == reference.format(
+            copy.copy(record)
+        )
+
+    def test_warm_formatting_does_not_construct_formatters(self, monkeypatch):
+        formatter = log.CustomFormatter()
+        record = self.make_record()
+        formatter.format(record)
+        constructions = 0
+        original_init = logging.Formatter.__init__
+
+        def count_init(self, *args, **kwargs):
+            nonlocal constructions
+            constructions += 1
+            original_init(self, *args, **kwargs)
+
+        monkeypatch.setattr(logging.Formatter, "__init__", count_init)
+        for _ in range(100):
+            formatter.format(record)
+        assert constructions == 0
+
+    def test_format_changes_are_observed(self, monkeypatch):
+        formatter = log.CustomFormatter()
+        record = self.make_record()
+        formatter.format(record)
+        monkeypatch.setitem(
+            log.CustomFormatter.FORMATS, logging.INFO, "custom: %(message)s"
+        )
+        assert formatter.format(record) == "custom: Routing 请求 to http://engine:8000"
+
+    def test_custom_date_formats_are_isolated(self):
+        record = self.make_record()
+        formatters = [
+            log.CustomFormatter(datefmt=datefmt)
+            for datefmt in (None, "year-%Y", "time-%H:%M:%S")
+        ]
+        for formatter in formatters + list(reversed(formatters)):
+            reference = logging.Formatter(
+                log.CustomFormatter.FORMATS[record.levelno], datefmt=formatter.datefmt
+            )
+            assert formatter.format(copy.copy(record)) == reference.format(
+                copy.copy(record)
+            )
+
+    def test_date_format_changes_are_observed(self):
+        record = self.make_record()
+        formatter = log.CustomFormatter(datefmt="year-%Y")
+        formatter.format(record)
+        for datefmt in ("time-%H:%M:%S", None):
+            formatter.datefmt = datefmt
+            reference = logging.Formatter(
+                log.CustomFormatter.FORMATS[record.levelno], datefmt=datefmt
+            )
+            assert formatter.format(copy.copy(record)) == reference.format(
+                copy.copy(record)
+            )
+
+    def test_concurrent_formatting_preserves_output(self):
+        formatter = log.CustomFormatter()
+        records = [
+            self.make_record(level, payload)
+            for _ in range(10)
+            for level in [10, 20, 30, 40, 50, 35]
+            for payload in ["message", "exception", "stack"]
+        ]
+        expected = [
+            logging.Formatter(formatter.FORMATS.get(record.levelno)).format(
+                copy.copy(record)
+            )
+            for record in records
+        ]
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            assert list(executor.map(formatter.format, records)) == expected
 
 
 class TestJsonFormatter:
