@@ -10,7 +10,7 @@ import yaml
 from vllm_router.parsers import parser
 
 
-@pytest.mark.parametrize("interval", ["0", "-1"])
+@pytest.mark.parametrize("interval", ["0", "-1", "-0.5"])
 def test_parse_args_rejects_nonpositive_engine_stats_interval(monkeypatch, interval):
     monkeypatch.setattr(
         sys,
@@ -29,6 +29,24 @@ def test_parse_args_rejects_nonpositive_engine_stats_interval(monkeypatch, inter
         ValueError, match="Engine stats interval must be greater than 0"
     ):
         parser.parse_args()
+
+
+@pytest.mark.parametrize("interval", ["0.5", "1.5", "30"])
+def test_parse_args_accepts_positive_engine_stats_interval(monkeypatch, interval):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "vllm-router",
+            "--service-discovery",
+            "external-only",
+            "--routing-logic",
+            "roundrobin",
+            "--engine-stats-interval",
+            interval,
+        ],
+    )
+    assert parser.parse_args().engine_stats_interval == float(interval)
 
 
 def test_json_config_accepts_fractional_engine_stats_interval(monkeypatch, tmp_path):

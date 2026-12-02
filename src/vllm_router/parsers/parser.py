@@ -321,7 +321,7 @@ def parse_args():
     # Monitoring
     parser.add_argument(
         "--engine-stats-interval",
-        type=int,
+        type=float,
         default=30,
         help="The interval in seconds to scrape engine statistics.",
     )
