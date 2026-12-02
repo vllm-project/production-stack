@@ -74,12 +74,14 @@ class CustomFormatter(logging.Formatter):
 
     @staticmethod
     @lru_cache(maxsize=32)
-    def _get_formatter(log_fmt):
-        # Cache by format string so changes to FORMATS remain visible.
-        return logging.Formatter(log_fmt)
+    def _get_formatter(log_fmt, datefmt):
+        # Cache by both formats so configuration changes remain visible.
+        return logging.Formatter(log_fmt, datefmt=datefmt)
 
     def format(self, record):
-        return self._get_formatter(self.FORMATS.get(record.levelno)).format(record)
+        return self._get_formatter(
+            self.FORMATS.get(record.levelno), self.datefmt
+        ).format(record)
 
 
 class JsonFormatter(logging.Formatter):

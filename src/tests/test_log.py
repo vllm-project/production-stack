@@ -272,6 +272,33 @@ class TestCustomFormatter:
         )
         assert formatter.format(record) == "custom: Routing 请求 to http://engine:8000"
 
+    def test_custom_date_formats_are_isolated(self):
+        record = self.make_record()
+        formatters = [
+            log.CustomFormatter(datefmt=datefmt)
+            for datefmt in (None, "year-%Y", "time-%H:%M:%S")
+        ]
+        for formatter in formatters + list(reversed(formatters)):
+            reference = logging.Formatter(
+                log.CustomFormatter.FORMATS[record.levelno], datefmt=formatter.datefmt
+            )
+            assert formatter.format(copy.copy(record)) == reference.format(
+                copy.copy(record)
+            )
+
+    def test_date_format_changes_are_observed(self):
+        record = self.make_record()
+        formatter = log.CustomFormatter(datefmt="year-%Y")
+        formatter.format(record)
+        for datefmt in ("time-%H:%M:%S", None):
+            formatter.datefmt = datefmt
+            reference = logging.Formatter(
+                log.CustomFormatter.FORMATS[record.levelno], datefmt=datefmt
+            )
+            assert formatter.format(copy.copy(record)) == reference.format(
+                copy.copy(record)
+            )
+
     def test_concurrent_formatting_preserves_output(self):
         formatter = log.CustomFormatter()
         records = [
