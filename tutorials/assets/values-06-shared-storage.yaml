@@ -53,8 +53,9 @@ cacheserverSpec:
   serde: "naive"
 
   # -- Cache server image (reusing the vllm image)
-  repository: "lmcache/vllm-openai"
-  tag: "latest-nightly"
+  image:
+    repository: "lmcache/vllm-openai"
+    tag: "latest-nightly"
 
   # TODO (Jiayi): please adjust this once we have evictor
   # -- router resource requests and limits

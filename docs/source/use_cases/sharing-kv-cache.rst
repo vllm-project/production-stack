@@ -62,8 +62,9 @@ Locate the file `tutorials/assets/values-06-shared-storage.yaml <https://github.
      servicePort: 81
      serde: "naive"
 
-     repository: "lmcache/vllm-openai"
-     tag: "latest"
+     image:
+       repository: "lmcache/vllm-openai"
+       tag: "latest"
      resources:
        requests:
          cpu: "4"
