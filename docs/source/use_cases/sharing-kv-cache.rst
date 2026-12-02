@@ -64,7 +64,7 @@ Locate the file `tutorials/assets/values-06-shared-storage.yaml <https://github.
 
      image:
        repository: "lmcache/vllm-openai"
-       tag: "latest"
+       tag: "latest-nightly"
      resources:
        requests:
          cpu: "4"

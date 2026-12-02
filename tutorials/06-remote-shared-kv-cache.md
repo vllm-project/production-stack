@@ -58,7 +58,7 @@ cacheserverSpec:
 
   image:
     repository: "lmcache/vllm-openai"
-    tag: "latest"
+    tag: "latest-nightly"
   resources:
     requests:
       cpu: "4"
