@@ -183,20 +183,34 @@ spec:
                 value: {{ ternary "True" "False" $modelSpec.lmcacheConfig.enableController | quote }}
               {{-   end }}
               {{-   if hasKey $modelSpec.lmcacheConfig "instanceId" }}
-              - name: LMCACHE_INSTANCE_ID
+              - name: LMCACHE_LMCACHE_INSTANCE_ID
                 value: {{ $modelSpec.lmcacheConfig.instanceId | quote }}
+              {{- else }}
+              - name: LMCACHE_LMCACHE_INSTANCE_ID
+                value: "{{ .Release.Name }}-{{ $modelSpec.name }}"
               {{-   end }}
               {{-   if hasKey $modelSpec.lmcacheConfig "controllerPort" }}
-              - name: LMCACHE_CONTROLLER_URL
-                value: "{{ .Release.Name }}-{{$modelSpec.name}}-service:{{ $modelSpec.lmcacheConfig.controllerPort }}"
+              - name: LMCACHE_CONTROLLER_PULL_URL
+                value: "{{ .Release.Name }}-router-service:{{ $modelSpec.lmcacheConfig.controllerPort }}"
               {{-   end }}
               {{-   if hasKey $modelSpec.lmcacheConfig "controllerReplyPort" }}
               - name: LMCACHE_CONTROLLER_REPLY_URL
-                value: "{{ .Release.Name }}-{{$modelSpec.name}}-service:{{ $modelSpec.lmcacheConfig.controllerReplyPort }}"
+                value: "{{ .Release.Name }}-router-service:{{ $modelSpec.lmcacheConfig.controllerReplyPort }}"
               {{-   end }}
-              {{-   if hasKey $modelSpec.lmcacheConfig "workerPort" }}
-              - name: LMCACHE_WORKER_PORT
-                value: "{{ .Release.Name }}-service:{{ $modelSpec.lmcacheConfig.workerPort }}"
+              {{-   if hasKey $modelSpec.lmcacheConfig "workerPorts" }}
+              - name: LMCACHE_LMCACHE_WORKER_PORTS
+                value: {{ $modelSpec.lmcacheConfig.workerPorts | quote }}
+              {{-   else if hasKey $modelSpec.lmcacheConfig "workerPort" }}
+              - name: LMCACHE_LMCACHE_WORKER_PORTS
+                value: {{ $modelSpec.lmcacheConfig.workerPort | quote }}
+              {{-   end }}
+              {{-  if hasKey $modelSpec.lmcacheConfig "p2pHost" }}
+              - name: LMCACHE_P2P_HOST
+                value: {{ $modelSpec.lmcacheConfig.p2pHost | quote }}
+              {{-   end }}
+              {{-   if hasKey $modelSpec.lmcacheConfig "p2pInitPorts" }}
+              - name: LMCACHE_P2P_INIT_PORTS
+                value: {{ $modelSpec.lmcacheConfig.p2pInitPorts | quote }}
               {{-   end }}
               {{-   if hasKey $modelSpec.lmcacheConfig "workerHeartbeatTime" }}
               - name: LMCACHE_LMCACHE_WORKER_HEARTBEAT_TIME
@@ -484,20 +498,34 @@ spec:
                   value: {{ ternary "True" "False" $modelSpec.lmcacheConfig.enableController | quote }}
                 {{-   end }}
                 {{-   if hasKey $modelSpec.lmcacheConfig "instanceId" }}
-                - name: LMCACHE_INSTANCE_ID
+                - name: LMCACHE_LMCACHE_INSTANCE_ID
                   value: {{ $modelSpec.lmcacheConfig.instanceId | quote }}
+                {{- else }}
+                - name: LMCACHE_LMCACHE_INSTANCE_ID
+                  value: "{{ .Release.Name }}-{{ $modelSpec.name }}"
                 {{-   end }}
                 {{-   if hasKey $modelSpec.lmcacheConfig "controllerPort" }}
-                - name: LMCACHE_CONTROLLER_URL
-                  value: "{{ .Release.Name }}-{{$modelSpec.name}}-service:{{ $modelSpec.lmcacheConfig.controllerPort }}"
+                - name: LMCACHE_CONTROLLER_PULL_URL
+                  value: "{{ .Release.Name }}-router-service:{{ $modelSpec.lmcacheConfig.controllerPort }}"
                 {{-   end }}
                 {{-   if hasKey $modelSpec.lmcacheConfig "controllerReplyPort" }}
                 - name: LMCACHE_CONTROLLER_REPLY_URL
-                  value: "{{ .Release.Name }}-{{$modelSpec.name}}-service:{{ $modelSpec.lmcacheConfig.controllerReplyPort }}"
+                  value: "{{ .Release.Name }}-router-service:{{ $modelSpec.lmcacheConfig.controllerReplyPort }}"
                 {{-   end }}
-                {{-   if hasKey $modelSpec.lmcacheConfig "workerPort" }}
-                - name: LMCACHE_WORKER_PORT
-                  value: "{{ .Release.Name }}-service:{{ $modelSpec.lmcacheConfig.workerPort }}"
+                {{-   if hasKey $modelSpec.lmcacheConfig "workerPorts" }}
+                - name: LMCACHE_LMCACHE_WORKER_PORTS
+                  value: {{ $modelSpec.lmcacheConfig.workerPorts | quote }}
+                {{-   else if hasKey $modelSpec.lmcacheConfig "workerPort" }}
+                - name: LMCACHE_LMCACHE_WORKER_PORTS
+                  value: {{ $modelSpec.lmcacheConfig.workerPort | quote }}
+                {{-   end }}
+                {{-  if hasKey $modelSpec.lmcacheConfig "p2pHost" }}
+                - name: LMCACHE_P2P_HOST
+                  value: {{ $modelSpec.lmcacheConfig.p2pHost | quote }}
+                {{-   end }}
+                {{-   if hasKey $modelSpec.lmcacheConfig "p2pInitPorts" }}
+                - name: LMCACHE_P2P_INIT_PORTS
+                  value: {{ $modelSpec.lmcacheConfig.p2pInitPorts | quote }}
                 {{-   end }}
                 {{-   if hasKey $modelSpec.lmcacheConfig "workerHeartbeatTime" }}
                 - name: LMCACHE_LMCACHE_WORKER_HEARTBEAT_TIME
