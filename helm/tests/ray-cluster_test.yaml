@@ -1008,3 +1008,145 @@ tests:
       equal:
         path: spec.workerGroupSpecs[0].template.spec.containers[0].resources.requests.memory
         value: "16Gi"
+
+  - it: should point the LMCache controller env at the router service on head and worker
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+          - name: "test-model"
+            repository: "vllm/vllm-openai"
+            tag: "latest"
+            modelURL: "facebook/opt-125m"
+            replicaCount: 1
+            requestCPU: 1
+            requestMemory: "1Gi"
+            requestGPU: 1
+            raySpec:
+              enabled: true
+              headNode:
+                requestCPU: 1
+                requestMemory: "1Gi"
+                requestGPU: 1
+            vllmConfig:
+              tensorParallelSize: 1
+            lmcacheConfig:
+              enabled: true
+              enableController: true
+              instanceId: "inst-1"
+              controllerPort: 9000
+              controllerReplyPort: 9001
+              workerPorts: "8001"
+              p2pHost: "localhost"
+              p2pInitPorts: "30081"
+    asserts:
+    - documentIndex: 0
+      contains:
+        path: spec.headGroupSpec.template.spec.containers[0].env
+        content:
+          name: LMCACHE_CONTROLLER_PULL_URL
+          value: "vllm-router-service:9000"
+    - documentIndex: 0
+      contains:
+        path: spec.headGroupSpec.template.spec.containers[0].env
+        content:
+          name: LMCACHE_CONTROLLER_REPLY_URL
+          value: "vllm-router-service:9001"
+    - documentIndex: 0
+      contains:
+        path: spec.headGroupSpec.template.spec.containers[0].env
+        content:
+          name: LMCACHE_LMCACHE_INSTANCE_ID
+          value: "inst-1"
+    - documentIndex: 0
+      contains:
+        path: spec.headGroupSpec.template.spec.containers[0].env
+        content:
+          name: LMCACHE_LMCACHE_WORKER_PORTS
+          value: "8001"
+    - documentIndex: 0
+      contains:
+        path: spec.headGroupSpec.template.spec.containers[0].env
+        content:
+          name: LMCACHE_P2P_HOST
+          value: "localhost"
+    - documentIndex: 0
+      contains:
+        path: spec.headGroupSpec.template.spec.containers[0].env
+        content:
+          name: LMCACHE_P2P_INIT_PORTS
+          value: "30081"
+    - documentIndex: 0
+      contains:
+        path: spec.workerGroupSpecs[0].template.spec.containers[0].env
+        content:
+          name: LMCACHE_CONTROLLER_PULL_URL
+          value: "vllm-router-service:9000"
+    - documentIndex: 0
+      contains:
+        path: spec.workerGroupSpecs[0].template.spec.containers[0].env
+        content:
+          name: LMCACHE_CONTROLLER_REPLY_URL
+          value: "vllm-router-service:9001"
+    - documentIndex: 0
+      contains:
+        path: spec.workerGroupSpecs[0].template.spec.containers[0].env
+        content:
+          name: LMCACHE_LMCACHE_WORKER_PORTS
+          value: "8001"
+    - documentIndex: 0
+      notContains:
+        path: spec.headGroupSpec.template.spec.containers[0].env
+        content:
+          name: LMCACHE_CONTROLLER_URL
+        any: true
+
+  - it: should default the LMCache instance id to the pod name and accept the legacy workerPort key
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+          - name: "test-model"
+            repository: "vllm/vllm-openai"
+            tag: "latest"
+            modelURL: "facebook/opt-125m"
+            replicaCount: 1
+            requestCPU: 1
+            requestMemory: "1Gi"
+            requestGPU: 1
+            raySpec:
+              enabled: true
+              headNode:
+                requestCPU: 1
+                requestMemory: "1Gi"
+                requestGPU: 1
+            vllmConfig:
+              tensorParallelSize: 1
+            lmcacheConfig:
+              enabled: true
+              workerPort: 8001
+    asserts:
+    - documentIndex: 0
+      contains:
+        path: spec.headGroupSpec.template.spec.containers[0].env
+        content:
+          name: LMCACHE_LMCACHE_INSTANCE_ID
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+    - documentIndex: 0
+      contains:
+        path: spec.workerGroupSpecs[0].template.spec.containers[0].env
+        content:
+          name: LMCACHE_LMCACHE_WORKER_PORTS
+          value: "8001"
+    - documentIndex: 0
+      notContains:
+        path: spec.workerGroupSpecs[0].template.spec.containers[0].env
+        content:
+          name: LMCACHE_WORKER_PORT
+        any: true
