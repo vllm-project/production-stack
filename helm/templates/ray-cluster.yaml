@@ -187,9 +187,7 @@ spec:
                 value: {{ $modelSpec.lmcacheConfig.instanceId | quote }}
               {{- else }}
               - name: LMCACHE_LMCACHE_INSTANCE_ID
-                valueFrom:
-                  fieldRef:
-                    fieldPath: metadata.name
+                value: "{{ .Release.Name }}-{{ $modelSpec.name }}"
               {{-   end }}
               {{-   if hasKey $modelSpec.lmcacheConfig "controllerPort" }}
               - name: LMCACHE_CONTROLLER_PULL_URL
@@ -504,9 +502,7 @@ spec:
                   value: {{ $modelSpec.lmcacheConfig.instanceId | quote }}
                 {{- else }}
                 - name: LMCACHE_LMCACHE_INSTANCE_ID
-                  valueFrom:
-                    fieldRef:
-                      fieldPath: metadata.name
+                  value: "{{ .Release.Name }}-{{ $modelSpec.name }}"
                 {{-   end }}
                 {{-   if hasKey $modelSpec.lmcacheConfig "controllerPort" }}
                 - name: LMCACHE_CONTROLLER_PULL_URL

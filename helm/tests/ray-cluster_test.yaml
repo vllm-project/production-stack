@@ -1062,6 +1062,12 @@ tests:
           value: "inst-1"
     - documentIndex: 0
       contains:
+        path: spec.workerGroupSpecs[0].template.spec.containers[0].env
+        content:
+          name: LMCACHE_LMCACHE_INSTANCE_ID
+          value: "inst-1"
+    - documentIndex: 0
+      contains:
         path: spec.headGroupSpec.template.spec.containers[0].env
         content:
           name: LMCACHE_LMCACHE_WORKER_PORTS
@@ -1103,7 +1109,7 @@ tests:
           name: LMCACHE_CONTROLLER_URL
         any: true
 
-  - it: should default the LMCache instance id to the pod name and accept the legacy workerPort key
+  - it: should share one LMCache instance id across the head and workers by default and accept the legacy workerPort key
     release:
       name: vllm
     set:
@@ -1135,9 +1141,13 @@ tests:
         path: spec.headGroupSpec.template.spec.containers[0].env
         content:
           name: LMCACHE_LMCACHE_INSTANCE_ID
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.name
+          value: "vllm-test-model"
+    - documentIndex: 0
+      contains:
+        path: spec.workerGroupSpecs[0].template.spec.containers[0].env
+        content:
+          name: LMCACHE_LMCACHE_INSTANCE_ID
+          value: "vllm-test-model"
     - documentIndex: 0
       contains:
         path: spec.workerGroupSpecs[0].template.spec.containers[0].env
