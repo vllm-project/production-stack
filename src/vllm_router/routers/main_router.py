@@ -251,15 +251,17 @@ async def ready(request: Request) -> Response:
     endpoints = [
         ep for ep in discovery.get_endpoint_info() if ep.model_names and not ep.sleep
     ]
-    router = request.app.state.router
+    router = getattr(request.app.state, "router", None)
     # Disaggregated routing runs before external provider lookup and needs both roles.
-    if isinstance(
+    if router is None:
+        routable = False
+    elif isinstance(
         router, (DisaggregatedPrefillRouter, DisaggregatedPrefillOrchestratedRouter)
     ):
         labels = {ep.model_label for ep in endpoints}
         routable = not labels.isdisjoint(
-            router.prefill_model_labels
-        ) and not labels.isdisjoint(router.decode_model_labels)
+            router.prefill_model_labels or []
+        ) and not labels.isdisjoint(router.decode_model_labels or [])
     else:
         registry = getattr(request.app.state, "external_provider_registry", None)
         routable = bool(endpoints) or (

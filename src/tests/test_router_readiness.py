@@ -21,7 +21,7 @@ from vllm_router.service_discovery import StaticServiceDiscovery
 def probe(monkeypatch):
     app = FastAPI()
     app.include_router(main_router)
-    app.state.router = None
+    app.state.router = Mock()
     discovery = StaticServiceDiscovery(
         app, ["http://a", "http://b"], ["m", "m"], model_labels=["prefill", "decode"]
     )
@@ -100,3 +100,18 @@ def test_disaggregated_requires_both_roles(probe, router_type):
             discovery.get_model_endpoint_hash(url, "m")
         ]
         assert client.get("/ready").status_code == 503
+
+
+def test_router_not_initialized(probe):
+    client, _, _ = probe
+    del client.app.state.router
+    assert client.get("/ready").status_code == 503
+
+
+def test_disaggregated_without_role_labels(probe):
+    client, _, _ = probe
+    router = Mock(spec=DisaggregatedPrefillRouter)
+    router.prefill_model_labels = None
+    router.decode_model_labels = ["decode"]
+    client.app.state.router = router
+    assert client.get("/ready").status_code == 503
