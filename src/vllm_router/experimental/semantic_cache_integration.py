@@ -196,7 +196,7 @@ async def check_semantic_cache(request: Request) -> Optional[JSONResponse]:
     # Get the request body
     body = await request.json()
     # Cache hits are JSON completions and cannot satisfy an SSE request.
-    if body.get("stream", False):
+    if not isinstance(body, dict) or body.get("stream", False):
         return None
 
     logger.info("Checking semantic cache for potential cache hit")

@@ -164,6 +164,30 @@ async def test_streaming_request_bypasses_cached_json(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [[], False])
+async def test_semantic_cache_leaves_non_object_validation_to_router(
+    monkeypatch, payload
+):
+    integration = pytest.importorskip(
+        "vllm_router.experimental.semantic_cache_integration"
+    )
+    from vllm_router.routers.main_router import route_chat_completion
+
+    get_cache = Mock()
+    monkeypatch.setattr(integration, "is_semantic_cache_enabled", lambda: True)
+    monkeypatch.setattr(integration, "get_semantic_cache", get_cache)
+    request = types.SimpleNamespace(
+        json=AsyncMock(return_value=payload),
+        body=AsyncMock(return_value=json.dumps(payload).encode()),
+        headers={},
+        app=types.SimpleNamespace(state=types.SimpleNamespace(router=None)),
+    )
+    response = await route_chat_completion(request, BackgroundTasks())
+    assert response.status_code == 400
+    get_cache.assert_not_called()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "stream, status, chunks, should_store",
     [
