@@ -164,6 +164,9 @@ readinessProbe:
 {{- if or (hasKey . "requestGPUMem") (hasKey . "requestGPUMemPercentage") (hasKey . "requestGPUCores") -}}
 {{- fail (printf "modelSpec '%s': gpuAllocation 'dra' cannot be combined with HAMi GPU requests (requestGPUMem, requestGPUMemPercentage, requestGPUCores)" .name) -}}
 {{- end -}}
+{{- if or (hasKey . "limitGPUMem") (hasKey . "limitGPUMemPercentage") (hasKey . "limitGPUCores") -}}
+{{- fail (printf "modelSpec '%s': gpuAllocation 'dra' cannot be combined with HAMi GPU limits (limitGPUMem, limitGPUMemPercentage, limitGPUCores)" .name) -}}
+{{- end -}}
 {{- if .resources -}}
 {{- $hasClaim := false -}}
 {{- if hasKey .resources "claims" -}}
@@ -254,8 +257,9 @@ resourceClaims:
 
 {{- define "chart.hasLimits" -}}
 {{- $modelSpec := . -}}
+{{- $dra := eq ($modelSpec.gpuAllocation | default "device-plugin") "dra" -}}
 {{- $gpuRequested := false -}}
-{{- if and (hasKey $modelSpec "requestGPU") (ne (toString $modelSpec.requestGPU) "") -}}
+{{- if and (not $dra) (hasKey $modelSpec "requestGPU") (ne (toString $modelSpec.requestGPU) "") -}}
 {{- if gt (int $modelSpec.requestGPU) 0 -}}
 {{- $gpuRequested = true -}}
 {{- end -}}
@@ -264,9 +268,9 @@ resourceClaims:
     (hasKey $modelSpec "limitMemory")
     (hasKey $modelSpec "limitCPU")
     $gpuRequested
-    (hasKey $modelSpec "limitGPUMem")
-    (hasKey $modelSpec "limitGPUMemPercentage")
-    (hasKey $modelSpec "limitGPUCores")
+    (and (not $dra) (hasKey $modelSpec "limitGPUMem"))
+    (and (not $dra) (hasKey $modelSpec "limitGPUMemPercentage"))
+    (and (not $dra) (hasKey $modelSpec "limitGPUCores"))
 -}}
 {{- end -}}
 
@@ -306,7 +310,7 @@ requests:
 claims:
   - name: gpu
 {{- end }}
-{{- if and (not $dra) (eq (include "chart.hasLimits" $modelSpec) "true") }}
+{{- if eq (include "chart.hasLimits" $modelSpec) "true" }}
 limits:
   {{- if (hasKey $modelSpec "limitMemory") }}
   memory: {{ $modelSpec.limitMemory | quote }}
@@ -314,17 +318,17 @@ limits:
   {{- if (hasKey $modelSpec "limitCPU") }}
   cpu: {{ $modelSpec.limitCPU | quote }}
   {{- end }}
-  {{- if (and (hasKey $modelSpec "requestGPU") (ne (toString $modelSpec.requestGPU) "") (gt (int $modelSpec.requestGPU) 0)) }}
+  {{- if (and (not $dra) (hasKey $modelSpec "requestGPU") (ne (toString $modelSpec.requestGPU) "") (gt (int $modelSpec.requestGPU) 0)) }}
   {{- $gpuType := default "nvidia.com/gpu" $modelSpec.requestGPUType }}
   {{ $gpuType }}: {{ required "Value 'modelSpec.requestGPU' must be defined !" ($modelSpec.requestGPU | quote) }}
   {{- end }}
-  {{- if (hasKey $modelSpec "limitGPUMem") }}
+  {{- if (and (not $dra) (hasKey $modelSpec "limitGPUMem")) }}
   nvidia.com/gpumem: {{ $modelSpec.limitGPUMem | quote }}
   {{- end }}
-  {{- if (hasKey $modelSpec "limitGPUMemPercentage") }}
+  {{- if (and (not $dra) (hasKey $modelSpec "limitGPUMemPercentage")) }}
   nvidia.com/gpumem-percentage: {{ $modelSpec.limitGPUMemPercentage | quote }}
   {{- end }}
-  {{- if (hasKey $modelSpec "limitGPUCores") }}
+  {{- if (and (not $dra) (hasKey $modelSpec "limitGPUCores")) }}
   nvidia.com/gpucores: {{ $modelSpec.limitGPUCores | quote }}
   {{- end }}
 {{- end }}

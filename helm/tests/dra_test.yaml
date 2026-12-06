@@ -225,6 +225,38 @@ tests:
         path: kind
         value: ResourceClaimTemplate
 
+  - it: should keep memory and CPU limits under DRA without GPU limit entries
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+          limitMemory: "2Gi"
+          limitCPU: 2
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.containers[0].resources.limits
+        value:
+          memory: "2Gi"
+          cpu: "2"
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.containers[0].resources.claims[0].name
+        value: gpu
+
   # ---------------------------------------------------------------------
   # Deployment path: fail-fast validation
   # ---------------------------------------------------------------------
@@ -268,6 +300,27 @@ tests:
     - template: deployment-vllm-multi.yaml
       failedTemplate:
         errorPattern: "HAMi GPU requests"
+
+  - it: should fail when HAMi GPU limits are combined with DRA
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          limitGPUMem: "3000"
+          gpuAllocation: "dra"
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      failedTemplate:
+        errorPattern: "HAMi GPU limits"
 
   - it: should fail when a custom resources block lacks a gpu claim under DRA
     release:
