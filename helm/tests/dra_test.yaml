@@ -1,0 +1,724 @@
+suite: test DRA GPU allocation mode
+templates:
+  - deployment-vllm-multi.yaml
+  - ray-cluster.yaml
+tests:
+  # ---------------------------------------------------------------------
+  # Baseline: default device-plugin mode must not render any DRA objects
+  # ---------------------------------------------------------------------
+  - it: should not render DRA objects in default device-plugin mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 1
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      hasDocuments:
+        count: 1
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: kind
+        value: Deployment
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.containers[0].resources.requests
+        value:
+          memory: "1Gi"
+          cpu: "1"
+          nvidia.com/gpu: "1"
+    - template: ray-cluster.yaml
+      hasDocuments:
+        count: 0
+
+  # ---------------------------------------------------------------------
+  # Deployment path: DRA happy path
+  # ---------------------------------------------------------------------
+  - it: should render a ResourceClaimTemplate and wire pod/container claims in DRA mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      hasDocuments:
+        count: 2
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: kind
+        value: Deployment
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.resourceClaims[0].name
+        value: gpu
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.resourceClaims[0].resourceClaimTemplateName
+        value: vllm-test-model-dra-gpu
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.containers[0].resources.claims[0].name
+        value: gpu
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.containers[0].resources.requests
+        value:
+          memory: "1Gi"
+          cpu: "1"
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      notExists:
+        path: spec.template.spec.containers[0].resources.limits
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 1
+      equal:
+        path: kind
+        value: ResourceClaimTemplate
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 1
+      equal:
+        path: apiVersion
+        value: resource.k8s.io/v1
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 1
+      equal:
+        path: metadata.name
+        value: vllm-test-model-dra-gpu
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 1
+      equal:
+        path: spec.spec.devices.requests[0].name
+        value: gpu
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 1
+      equal:
+        path: spec.spec.devices.requests[0].exactly.deviceClassName
+        value: gpu.nvidia.com
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 1
+      equal:
+        path: spec.spec.devices.requests[0].exactly.count
+        value: 2
+    - template: ray-cluster.yaml
+      hasDocuments:
+        count: 0
+
+  - it: should omit count in the claim request when gpuCount is 1
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 1
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 1
+      equal:
+        path: spec.spec.devices.requests[0].exactly.deviceClassName
+        value: gpu.nvidia.com
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 1
+      notExists:
+        path: spec.spec.devices.requests[0].exactly.count
+
+  - it: should honor a custom deviceClass under DRA
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          deviceClass: "gpu.example.com"
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 1
+      equal:
+        path: spec.spec.devices.requests[0].exactly.deviceClassName
+        value: gpu.example.com
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.resourceClaims[0].resourceClaimTemplateName
+        value: vllm-test-model-dra-gpu
+
+  - it: should use a custom resources block when it carries a gpu claim under DRA
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "2"
+            claims:
+            - name: gpu
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      hasDocuments:
+        count: 2
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.containers[0].resources.requests.memory
+        value: "2Gi"
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.containers[0].resources.claims[0].name
+        value: gpu
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 1
+      equal:
+        path: kind
+        value: ResourceClaimTemplate
+
+  - it: should keep memory and CPU limits under DRA without GPU limit entries
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+          limitMemory: "2Gi"
+          limitCPU: 2
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.containers[0].resources.limits
+        value:
+          memory: "2Gi"
+          cpu: "2"
+    - template: deployment-vllm-multi.yaml
+      documentIndex: 0
+      equal:
+        path: spec.template.spec.containers[0].resources.claims[0].name
+        value: gpu
+
+  # ---------------------------------------------------------------------
+  # Deployment path: fail-fast validation
+  # ---------------------------------------------------------------------
+  - it: should fail when requestGPU > 0 is combined with DRA
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 1
+          gpuAllocation: "dra"
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      failedTemplate:
+        errorPattern: "cannot be combined with requestGPU"
+
+  - it: should fail when HAMi GPU requests are combined with DRA
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          requestGPUMem: "3000"
+          gpuAllocation: "dra"
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      failedTemplate:
+        errorPattern: "HAMi GPU requests"
+
+  - it: should fail when HAMi GPU limits are combined with DRA
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          limitGPUMem: "3000"
+          gpuAllocation: "dra"
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      failedTemplate:
+        errorPattern: "HAMi GPU limits"
+
+  - it: should fail when a custom resources block lacks a gpu claim under DRA
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "2"
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      failedTemplate:
+        errorPattern: "requires a 'claims' entry with name 'gpu'"
+
+  # ---------------------------------------------------------------------
+  # Ray path: head/worker claim separation
+  # ---------------------------------------------------------------------
+  - it: should render separate head and worker claim templates in ray DRA mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-ray"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          replicaCount: 2
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+          raySpec:
+            enabled: true
+            headNode:
+              requestCPU: 1
+              requestMemory: "1Gi"
+              requestGPU: 0
+              gpuCount: 1
+    asserts:
+    - template: ray-cluster.yaml
+      hasDocuments:
+        count: 5
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      equal:
+        path: kind
+        value: RayCluster
+    - template: ray-cluster.yaml
+      documentIndex: 1
+      equal:
+        path: kind
+        value: ResourceClaimTemplate
+    - template: ray-cluster.yaml
+      documentIndex: 1
+      equal:
+        path: metadata.name
+        value: vllm-test-ray-dra-gpu
+    - template: ray-cluster.yaml
+      documentIndex: 2
+      equal:
+        path: kind
+        value: ResourceClaimTemplate
+    - template: ray-cluster.yaml
+      documentIndex: 2
+      equal:
+        path: metadata.name
+        value: vllm-test-ray-head-dra-gpu
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      equal:
+        path: spec.headGroupSpec.template.spec.resourceClaims[0].resourceClaimTemplateName
+        value: vllm-test-ray-head-dra-gpu
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      equal:
+        path: spec.headGroupSpec.template.spec.containers[0].resources.claims[0].name
+        value: gpu
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      equal:
+        path: spec.workerGroupSpecs[0].template.spec.resourceClaims[0].resourceClaimTemplateName
+        value: vllm-test-ray-dra-gpu
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      equal:
+        path: spec.workerGroupSpecs[0].template.spec.containers[0].resources.claims[0].name
+        value: gpu
+    - template: ray-cluster.yaml
+      documentIndex: 1
+      equal:
+        path: spec.spec.devices.requests[0].exactly.count
+        value: 2
+    - template: deployment-vllm-multi.yaml
+      hasDocuments:
+        count: 0
+
+  - it: should not render head claim template or head claims when headNode has no gpuCount
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-ray"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          replicaCount: 2
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+          raySpec:
+            enabled: true
+            headNode:
+              requestCPU: 1
+              requestMemory: "1Gi"
+              requestGPU: 0
+    asserts:
+    - template: ray-cluster.yaml
+      hasDocuments:
+        count: 4
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      equal:
+        path: kind
+        value: RayCluster
+    - template: ray-cluster.yaml
+      documentIndex: 1
+      equal:
+        path: kind
+        value: ResourceClaimTemplate
+    - template: ray-cluster.yaml
+      documentIndex: 1
+      equal:
+        path: metadata.name
+        value: vllm-test-ray-dra-gpu
+    - template: ray-cluster.yaml
+      documentIndex: 2
+      equal:
+        path: kind
+        value: ConfigMap
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      notExists:
+        path: spec.headGroupSpec.template.spec.resourceClaims
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      notExists:
+        path: spec.headGroupSpec.template.spec.containers[0].resources.claims
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      equal:
+        path: spec.workerGroupSpecs[0].template.spec.resourceClaims[0].resourceClaimTemplateName
+        value: vllm-test-ray-dra-gpu
+
+  - it: should honor headNode deviceClass override for the head claim template
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-ray"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          replicaCount: 2
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+          deviceClass: "gpu.model.example.com"
+          raySpec:
+            enabled: true
+            headNode:
+              requestCPU: 1
+              requestMemory: "1Gi"
+              requestGPU: 0
+              gpuCount: 1
+              deviceClass: "gpu.head.example.com"
+    asserts:
+    - template: ray-cluster.yaml
+      documentIndex: 1
+      equal:
+        path: metadata.name
+        value: vllm-test-ray-dra-gpu
+    - template: ray-cluster.yaml
+      documentIndex: 1
+      equal:
+        path: spec.spec.devices.requests[0].exactly.deviceClassName
+        value: gpu.model.example.com
+    - template: ray-cluster.yaml
+      documentIndex: 2
+      equal:
+        path: metadata.name
+        value: vllm-test-ray-head-dra-gpu
+    - template: ray-cluster.yaml
+      documentIndex: 2
+      equal:
+        path: spec.spec.devices.requests[0].exactly.deviceClassName
+        value: gpu.head.example.com
+
+  # ---------------------------------------------------------------------
+  # Ray path: fail-fast validation
+  # ---------------------------------------------------------------------
+  - it: should fail when headNode requestGPU > 0 is combined with DRA
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-ray"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          replicaCount: 2
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          raySpec:
+            enabled: true
+            headNode:
+              requestCPU: 1
+              requestMemory: "1Gi"
+              requestGPU: 1
+    asserts:
+    - template: ray-cluster.yaml
+      failedTemplate:
+        errorPattern: "cannot be combined with raySpec.headNode.requestGPU"
+
+  # ---------------------------------------------------------------------
+  # gpuCount validation (fail-fast, DRA mode only)
+  # ---------------------------------------------------------------------
+  - it: should fail when gpuCount is 0 in DRA mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 0
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      failedTemplate:
+        errorPattern: "requires gpuCount to be a positive integer"
+
+  - it: should fail when gpuCount is negative in DRA mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: -1
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      failedTemplate:
+        errorPattern: "requires gpuCount to be a positive integer"
+
+  - it: should fail when headNode gpuCount is negative in DRA ray mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-ray"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+          raySpec:
+            enabled: true
+            headNode:
+              requestCPU: 1
+              requestMemory: "1Gi"
+              requestGPU: 0
+              gpuCount: -1
+    asserts:
+    - template: ray-cluster.yaml
+      failedTemplate:
+        errorPattern: "headNode.gpuCount must be 0"
+
+  # ---------------------------------------------------------------------
+  # nil headNode: clear validation error, never a nil-pointer template crash
+  # ---------------------------------------------------------------------
+  - it: should fail with a clear message when headNode is null in DRA ray mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-ray"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+          raySpec:
+            enabled: true
+            headNode: null
+    asserts:
+    - template: ray-cluster.yaml
+      failedTemplate:
+        errorPattern: "must be defined"
+
+  - it: should render head without GPU claim when headNode gpuCount is 0 in DRA ray mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-ray"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          replicaCount: 2
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+          raySpec:
+            enabled: true
+            headNode:
+              requestCPU: 1
+              requestMemory: "1Gi"
+              requestGPU: 0
+              gpuCount: 0
+    asserts:
+    - template: ray-cluster.yaml
+      hasDocuments:
+        count: 4
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      equal:
+        path: kind
+        value: RayCluster
+    - template: ray-cluster.yaml
+      documentIndex: 1
+      equal:
+        path: kind
+        value: ResourceClaimTemplate
+    - template: ray-cluster.yaml
+      documentIndex: 1
+      equal:
+        path: metadata.name
+        value: vllm-test-ray-dra-gpu
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      notExists:
+        path: spec.headGroupSpec.template.spec.resourceClaims
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      equal:
+        path: spec.workerGroupSpecs[0].template.spec.resourceClaims[0].resourceClaimTemplateName
+        value: vllm-test-ray-dra-gpu

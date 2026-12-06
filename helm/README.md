@@ -99,7 +99,10 @@ This table documents all available configuration values for the Production Stack
 | `servingEngineSpec.modelSpec[].resources` | object | `{}` | Standard Kubernetes resources block (requests/limits). If specified, this takes priority over and ignores simplified resource fields (requestCPU, requestMemory, requestGPU, etc.) |
 | `servingEngineSpec.modelSpec[].requestCPU` | integer | `0` | The number of CPUs requested for the model |
 | `servingEngineSpec.modelSpec[].requestMemory` | string | `""` | The amount of memory requested for the model, e.g., "16Gi" |
-| `servingEngineSpec.modelSpec[].requestGPU` | integer | `0` | The number of GPUs requested for the model |
+| `servingEngineSpec.modelSpec[].requestGPU` | integer | `0` | The number of GPUs requested for the model. Must be 0 or omitted when `gpuAllocation` is `"dra"` |
+| `servingEngineSpec.modelSpec[].gpuAllocation` | string | `"device-plugin"` | GPU allocation mechanism. `"device-plugin"` uses legacy `nvidia.com/gpu` counts. `"dra"` uses Kubernetes Dynamic Resource Allocation: the chart emits a standalone `ResourceClaimTemplate` plus a pod-level `resourceClaims` reference and a `resources.claims` entry. Requires an NVIDIA DRA driver publishing the DeviceClass (e.g. `nvidia-dra-driver-gpu` with `computeDomains.enabled=false`); the legacy device plugin must be disabled |
+| `servingEngineSpec.modelSpec[].deviceClass` | string | `"gpu.nvidia.com"` | (Optional) DeviceClass name referenced by the claim when `gpuAllocation` is `"dra"` |
+| `servingEngineSpec.modelSpec[].gpuCount` | integer | `1` | (Optional) Number of GPUs claimed per pod when `gpuAllocation` is `"dra"`. Must be a positive integer. Values above 1 render a `count` in the claim request; with tensor parallelism this must match `tensorParallelSize` |
 | `servingEngineSpec.modelSpec[].requestGPUType` | string | `"nvidia.com/gpu"` | (Optional) The type of GPU requested, e.g., "nvidia.com/mig-4g.71gb" |
 | `servingEngineSpec.modelSpec[].limitCPU` | string | `""` | (Optional) The CPU limit for the model, e.g., "8" |
 | `servingEngineSpec.modelSpec[].limitMemory` | string | `""` | (Optional) The memory limit for the model, e.g., "32Gi" |
@@ -215,7 +218,9 @@ Set `servingEngineSpec.modelSpec[].raySpec.enabled: true` to deploy the model as
 | `servingEngineSpec.modelSpec[].raySpec.enabled` | boolean | `false` | Deploy the model as a `RayCluster` instead of a `Deployment` |
 | `servingEngineSpec.modelSpec[].raySpec.headNode.requestCPU` | integer | `1` | CPU request for the Ray head node container |
 | `servingEngineSpec.modelSpec[].raySpec.headNode.requestMemory` | string | `"1Gi"` | Memory request for the Ray head node container |
-| `servingEngineSpec.modelSpec[].raySpec.headNode.requestGPU` | integer | `1` | GPU request for the Ray head node container |
+| `servingEngineSpec.modelSpec[].raySpec.headNode.requestGPU` | integer | `1` | GPU request for the Ray head node container. Must be 0 or omitted when the model uses `gpuAllocation: "dra"` |
+| `servingEngineSpec.modelSpec[].raySpec.headNode.deviceClass` | string | model's `deviceClass` | (Optional) Override the model-level `deviceClass` for the head node's DRA claim (`gpuAllocation: "dra"` only) |
+| `servingEngineSpec.modelSpec[].raySpec.headNode.gpuCount` | integer | - | (Optional) GPUs to claim for the head node when `gpuAllocation` is `"dra"`. Defaults to 0 (no GPU claim); must be 0 or a positive integer |
 | `servingEngineSpec.modelSpec[].raySpec.headNode.resources` | map | `{}` | (Optional) Raw Kubernetes `resources` block for the head container. When set, overrides the `request*` fields above |
 | `servingEngineSpec.modelSpec[].raySpec.headNode.initContainer.name` | string | - | (Optional) Name of an init container to run before the Ray head container |
 | `servingEngineSpec.modelSpec[].raySpec.headNode.initContainer.image` | string | - | (Optional) Image for the head init container |

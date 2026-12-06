@@ -1137,6 +1137,10 @@
                                     "type": "string"
                                 }
                             },
+                            "deviceClass": {
+                                "description": "DeviceClass name referenced by the claim when gpuAllocation is \"dra\"",
+                                "type": "string"
+                            },
                             "enableLoRA": {
                                 "description": "Whether to enable LoRA",
                                 "type": "boolean"
@@ -1164,6 +1168,22 @@
                             "extraVolumes": {
                                 "description": "Additional volumes to add to the pod, in Kubernetes volume format",
                                 "type": "array"
+                            },
+                            "gpuAllocation": {
+                                "description": "GPU allocation mechanism. \"device-plugin\" uses legacy nvidia.com/gpu counts. \"dra\" uses Kubernetes Dynamic Resource Allocation: the chart emits a pod-level resourceClaimTemplates block (v1 GA schema) and a resources.claims entry, and drops all nvidia.com/gpu counts. Requires the DRA feature gates on the cluster and an NVIDIA DRA driver publishing the gpu.nvidia.com DeviceClass (e.g. the nvidia-dra-driver-gpu chart with computeDomains.enabled=false). The legacy device plugin must be disabled; the two cannot run simultaneously.",
+                                "type": "string",
+                                "enum": [
+                                    "device-plugin",
+                                    "dra"
+                                ]
+                            },
+                            "gpuCount": {
+                                "description": "Number of GPUs to claim per pod when gpuAllocation is \"dra\". Must be a positive integer (enforced by chart.draCheck). Values above 1 render a count in the claim request so one pod holds multiple devices; with tensor parallelism this must match tensorParallelSize.",
+                                "type": [
+                                    "integer",
+                                    "number",
+                                    "string"
+                                ]
                             },
                             "hf_token": {
                                 "description": "Hugging Face token configuration. Can be either a string that will be stored in a generated secret or an object referencing an existing secret.",
@@ -1484,7 +1504,7 @@
                                                 "type": "integer"
                                             },
                                             "requestGPU": {
-                                                "description": "GPU request for the head node",
+                                                "description": "GPU request for the head node. Must be 0 or omitted when the model uses gpuAllocation \"dra\".",
                                                 "type": "integer"
                                             },
                                             "requestMemory": {
@@ -1508,7 +1528,7 @@
                                 "type": "integer"
                             },
                             "requestGPU": {
-                                "description": "The number of GPUs requested for the model",
+                                "description": "The number of GPUs requested for the model. Must be 0 or omitted when gpuAllocation is \"dra\".",
                                 "type": [
                                     "integer",
                                     "number",
