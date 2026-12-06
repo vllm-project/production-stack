@@ -1,6 +1,7 @@
 import json
 import tracemalloc
 import types
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from prometheus_client import REGISTRY
@@ -30,9 +31,9 @@ class _FakeContent:
 
 
 class _FakeBackendResponse:
-    def __init__(self, chunks, content_type):
+    def __init__(self, chunks, content_type, status):
         self._response = types.SimpleNamespace(
-            status=200,
+            status=status,
             headers={"content-type": content_type},
             content=_FakeContent(chunks),
         )
@@ -52,13 +53,13 @@ class _RecordingCallbacks:
         self.response_contents.append(response_content)
 
 
-def _fake_request(monitor, chunks, content_type, callbacks=None):
+def _fake_request(monitor, chunks, content_type, callbacks=None, status=200):
     state = types.SimpleNamespace(
         otel_enabled=False,
         semantic_cache_available=False,
         request_stats_monitor=monitor,
         aiohttp_client_wrapper=lambda: types.SimpleNamespace(
-            request=lambda **kw: _FakeBackendResponse(chunks, content_type)
+            request=lambda **kw: _FakeBackendResponse(chunks, content_type, status)
         ),
     )
     if callbacks is not None:
@@ -137,3 +138,92 @@ async def test_non_streaming_response_reports_token_usage(monitor):
     after_out = REGISTRY.get_sample_value("vllm:output_tokens_total", labels)
     assert after_in - before_in == 11
     assert after_out - before_out == 22
+
+
+@pytest.mark.asyncio
+async def test_streaming_request_bypasses_cached_json(monkeypatch):
+    integration = pytest.importorskip(
+        "vllm_router.experimental.semantic_cache_integration"
+    )
+    cache = Mock()
+    cache.search.return_value = {
+        "similarity_score": 1.0,
+        "response_messages": [{"role": "assistant", "content": "cached"}],
+        "usage": {},
+    }
+    monkeypatch.setattr(integration, "is_semantic_cache_enabled", lambda: True)
+    monkeypatch.setattr(integration, "get_semantic_cache", lambda: cache)
+    body = {"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}
+    request = types.SimpleNamespace(json=AsyncMock(return_value=body))
+    hit = await integration.check_semantic_cache(request)
+    assert json.loads(hit.body)["cached"] is True
+
+    body["stream"] = True
+    assert await integration.check_semantic_cache(request) is None
+    cache.search.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [[], False])
+async def test_semantic_cache_leaves_non_object_validation_to_router(
+    monkeypatch, payload
+):
+    integration = pytest.importorskip(
+        "vllm_router.experimental.semantic_cache_integration"
+    )
+    from vllm_router.routers.main_router import route_chat_completion
+
+    get_cache = Mock()
+    monkeypatch.setattr(integration, "is_semantic_cache_enabled", lambda: True)
+    monkeypatch.setattr(integration, "get_semantic_cache", get_cache)
+    request = types.SimpleNamespace(
+        json=AsyncMock(return_value=payload),
+        body=AsyncMock(return_value=json.dumps(payload).encode()),
+        headers={},
+        app=types.SimpleNamespace(state=types.SimpleNamespace(router=None)),
+    )
+    response = await route_chat_completion(request, BackgroundTasks())
+    assert response.status_code == 400
+    get_cache.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stream, status, chunks, should_store",
+    [
+        (True, 200, [], False),
+        (True, 200, [b"data: {}\n\n", b"data: [DONE]\n\n"], False),
+        (False, 503, [b'{"error":"unavailable"}'], False),
+        (False, 200, [b'{"choices":', b"[]}"], True),
+    ],
+)
+async def test_only_successful_non_streaming_responses_reach_semantic_cache(
+    monitor, monkeypatch, stream, status, chunks, should_store
+):
+    store = AsyncMock()
+    monkeypatch.setattr(
+        "vllm_router.services.request_service.request.store_in_semantic_cache",
+        store,
+        raising=False,
+    )
+    callbacks = _RecordingCallbacks()
+    tasks = BackgroundTasks()
+    request = _fake_request(
+        monitor,
+        chunks,
+        "text/event-stream" if stream else "application/json",
+        callbacks,
+        status,
+    )
+    request.app.state.semantic_cache_available = True
+    body = json.dumps({"model": "test-model", "stream": stream}).encode()
+    payload = b"".join(chunks)
+    assert await _consume(request, body, tasks) == payload
+    await tasks()
+    assert callbacks.response_contents == [payload]
+    if should_store:
+        store.assert_awaited_once_with(
+            endpoint="/v1/chat/completions", method="POST", body=body, chunk=payload
+        )
+    else:
+        store.assert_not_awaited()
