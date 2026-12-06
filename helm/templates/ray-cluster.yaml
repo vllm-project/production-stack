@@ -3,6 +3,7 @@
 {{- if ne $modelSpec.enabled false }}
 {{- if and $modelSpec.raySpec $modelSpec.raySpec.enabled }}
 {{- $_ := include "chart.draCheck" $modelSpec -}}
+{{- $headNode := default dict $modelSpec.raySpec.headNode -}}
 {{- with $ }}
 ---
 apiVersion: ray.io/v1
@@ -36,8 +37,8 @@ spec:
       spec:
         terminationGracePeriodSeconds: 0
         {{- $headGpuCount := 0 -}}
-        {{- if and (hasKey $modelSpec "raySpec") (hasKey $modelSpec.raySpec "headNode") (hasKey $modelSpec.raySpec.headNode "gpuCount") -}}
-        {{- $headGpuCount = int $modelSpec.raySpec.headNode.gpuCount -}}
+        {{- if hasKey $headNode "gpuCount" -}}
+        {{- $headGpuCount = int $headNode.gpuCount -}}
         {{- end -}}
         {{- if and (eq ($modelSpec.gpuAllocation | default "device-plugin") "dra") (gt $headGpuCount 0) }}
         {{- include "chart.draPodClaims" (dict "releaseName" .Release.Name "modelName" (printf "%s-head" $modelSpec.name)) | nindent 8 }}
@@ -49,8 +50,8 @@ spec:
         securityContext:
           {{- toYaml . | nindent 10 }}
         {{- end }}
-        {{- if and (hasKey $modelSpec "raySpec") (hasKey $modelSpec.raySpec "headNode") (hasKey $modelSpec.raySpec.headNode "initContainer") }}
-        {{- $container := $modelSpec.raySpec.headNode.initContainer }}
+        {{- if hasKey $headNode "initContainer" }}
+        {{- $container := $headNode.initContainer }}
         initContainers:
           - name: {{ $container.name }}
             image: {{ $container.image }}
@@ -229,8 +230,8 @@ spec:
             livenessProbe:
               exec:
                 command: ["/bin/bash", "-c", "echo TBD"]
-            {{- if and (hasKey $modelSpec.raySpec.headNode "resources") $modelSpec.raySpec.headNode.resources }}
-            resources: {{- toYaml $modelSpec.raySpec.headNode.resources | nindent 14 }}
+            {{- if and (hasKey $headNode "resources") $headNode.resources }}
+            resources: {{- toYaml $headNode.resources | nindent 14 }}
             {{- else }}
             resources: {{- include "chart.resources" (include "chart.rayHeadMerged" $modelSpec | fromYaml) | nindent 14 }}
             {{- end }}
@@ -632,13 +633,13 @@ spec:
 ---
 {{ include "chart.draClaimTemplate" (dict "releaseName" .Release.Name "namespace" .Release.Namespace "modelName" $modelSpec.name "deviceClass" $modelSpec.deviceClass "gpuCount" $modelSpec.gpuCount) }}
 {{- $headGpuCount := 0 -}}
-{{- if and (hasKey $modelSpec "raySpec") (hasKey $modelSpec.raySpec "headNode") (hasKey $modelSpec.raySpec.headNode "gpuCount") -}}
-{{- $headGpuCount = int $modelSpec.raySpec.headNode.gpuCount -}}
+{{- if hasKey $headNode "gpuCount" -}}
+{{- $headGpuCount = int $headNode.gpuCount -}}
 {{- end -}}
 {{- if gt $headGpuCount 0 }}
 ---
-{{- $headDeviceClass := default ($modelSpec.deviceClass | default "gpu.nvidia.com") $modelSpec.raySpec.headNode.deviceClass -}}
-{{ include "chart.draClaimTemplate" (dict "releaseName" .Release.Name "namespace" .Release.Namespace "modelName" (printf "%s-head" $modelSpec.name) "deviceClass" $headDeviceClass "gpuCount" $modelSpec.raySpec.headNode.gpuCount) }}
+{{- $headDeviceClass := default ($modelSpec.deviceClass | default "gpu.nvidia.com") $headNode.deviceClass -}}
+{{ include "chart.draClaimTemplate" (dict "releaseName" .Release.Name "namespace" .Release.Namespace "modelName" (printf "%s-head" $modelSpec.name) "deviceClass" $headDeviceClass "gpuCount" $headNode.gpuCount) }}
 {{- end }}
 {{- end }}
 ---

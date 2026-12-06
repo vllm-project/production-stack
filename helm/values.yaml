@@ -67,8 +67,8 @@ servingEngineSpec:
     gpuAllocation: "device-plugin" # @schema enum:[device-plugin,dra]
     # -- DeviceClass name referenced by the claim when gpuAllocation is "dra"
     deviceClass: "gpu.nvidia.com"
-    # -- Number of GPUs to claim per pod when gpuAllocation is "dra". Values above 1 render a count in the claim request so one pod holds multiple devices; with tensor parallelism this must match tensorParallelSize.
-    gpuCount: 1 # @schema type:[integer, number, string];minimum:1
+    # -- Number of GPUs to claim per pod when gpuAllocation is "dra". Must be a positive integer (enforced by chart.draCheck). Values above 1 render a count in the claim request so one pod holds multiple devices; with tensor parallelism this must match tensorParallelSize.
+    gpuCount: 1 # @schema type:[integer, number, string]
     # -- The type of GPU requested. If not specified, defaults to "nvidia.com/gpu"
     requestGPUType: "nvidia.com/mig-4g.71gb"
     # -- Requires HAMi. The amount of GPU memory requested. Each unit equals to 1M. https://project-hami.io/docs/userguide/NVIDIA-device/specify-device-memory-usage

@@ -569,3 +569,156 @@ tests:
     - template: ray-cluster.yaml
       failedTemplate:
         errorPattern: "cannot be combined with raySpec.headNode.requestGPU"
+
+  # ---------------------------------------------------------------------
+  # gpuCount validation (fail-fast, DRA mode only)
+  # ---------------------------------------------------------------------
+  - it: should fail when gpuCount is 0 in DRA mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 0
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      failedTemplate:
+        errorPattern: "requires gpuCount to be a positive integer"
+
+  - it: should fail when gpuCount is negative in DRA mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: -1
+    asserts:
+    - template: deployment-vllm-multi.yaml
+      failedTemplate:
+        errorPattern: "requires gpuCount to be a positive integer"
+
+  - it: should fail when headNode gpuCount is negative in DRA ray mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-ray"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+          raySpec:
+            enabled: true
+            headNode:
+              requestCPU: 1
+              requestMemory: "1Gi"
+              requestGPU: 0
+              gpuCount: -1
+    asserts:
+    - template: ray-cluster.yaml
+      failedTemplate:
+        errorPattern: "headNode.gpuCount must be 0"
+
+  # ---------------------------------------------------------------------
+  # nil headNode: clear validation error, never a nil-pointer template crash
+  # ---------------------------------------------------------------------
+  - it: should fail with a clear message when headNode is null in DRA ray mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-ray"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+          raySpec:
+            enabled: true
+            headNode: null
+    asserts:
+    - template: ray-cluster.yaml
+      failedTemplate:
+        errorPattern: "must be defined"
+
+  - it: should render head without GPU claim when headNode gpuCount is 0 in DRA ray mode
+    release:
+      name: vllm
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-ray"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          replicaCount: 2
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 0
+          gpuAllocation: "dra"
+          gpuCount: 2
+          raySpec:
+            enabled: true
+            headNode:
+              requestCPU: 1
+              requestMemory: "1Gi"
+              requestGPU: 0
+              gpuCount: 0
+    asserts:
+    - template: ray-cluster.yaml
+      hasDocuments:
+        count: 4
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      equal:
+        path: kind
+        value: RayCluster
+    - template: ray-cluster.yaml
+      documentIndex: 1
+      equal:
+        path: kind
+        value: ResourceClaimTemplate
+    - template: ray-cluster.yaml
+      documentIndex: 1
+      equal:
+        path: metadata.name
+        value: vllm-test-ray-dra-gpu
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      notExists:
+        path: spec.headGroupSpec.template.spec.resourceClaims
+    - template: ray-cluster.yaml
+      documentIndex: 0
+      equal:
+        path: spec.workerGroupSpecs[0].template.spec.resourceClaims[0].resourceClaimTemplateName
+        value: vllm-test-ray-dra-gpu

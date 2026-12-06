@@ -164,6 +164,11 @@ readinessProbe:
 {{- if or (hasKey . "requestGPUMem") (hasKey . "requestGPUMemPercentage") (hasKey . "requestGPUCores") -}}
 {{- fail (printf "modelSpec '%s': gpuAllocation 'dra' cannot be combined with HAMi GPU requests (requestGPUMem, requestGPUMemPercentage, requestGPUCores)" .name) -}}
 {{- end -}}
+{{- if and (hasKey . "gpuCount") (ne (toString .gpuCount) "") -}}
+{{- if le (int .gpuCount) 0 -}}
+{{- fail (printf "modelSpec '%s': gpuAllocation 'dra' requires gpuCount to be a positive integer, got '%s'" .name (toString .gpuCount)) -}}
+{{- end -}}
+{{- end -}}
 {{- if or (hasKey . "limitGPUMem") (hasKey . "limitGPUMemPercentage") (hasKey . "limitGPUCores") -}}
 {{- fail (printf "modelSpec '%s': gpuAllocation 'dra' cannot be combined with HAMi GPU limits (limitGPUMem, limitGPUMemPercentage, limitGPUCores)" .name) -}}
 {{- end -}}
@@ -189,6 +194,11 @@ readinessProbe:
 {{- end -}}
 {{- if or (hasKey $hn "requestGPUMem") (hasKey $hn "requestGPUMemPercentage") (hasKey $hn "requestGPUCores") -}}
 {{- fail (printf "modelSpec '%s': gpuAllocation 'dra' cannot be combined with HAMi GPU requests in raySpec.headNode" .name) -}}
+{{- end -}}
+{{- if and (hasKey $hn "gpuCount") (ne (toString $hn.gpuCount) "") -}}
+{{- if lt (int $hn.gpuCount) 0 -}}
+{{- fail (printf "modelSpec '%s': raySpec.headNode.gpuCount must be 0 (no GPU) or a positive integer under DRA, got '%s'" .name (toString $hn.gpuCount)) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
