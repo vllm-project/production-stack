@@ -108,6 +108,20 @@ different endpoints for each model type.
 > Enabling this flag will put some load on your backend every minute as real requests are send to the nodes
 > to test their functionality.
 
+### Router readiness
+
+`GET /ready` returns 200 when the components checked by `/health` are healthy and
+at least one route is available. It returns 503 otherwise. A local engine must
+advertise a model and be awake. Static health checks exclude failed engines
+until they recover. An external model registration also counts, including in
+external-only deployments. Disaggregated routing requires both prefill and
+decode endpoints. The probe reads the current routing state without sending
+inference requests or checking remote credentials.
+
+To opt in with Helm, set `--set routerSpec.readinessProbe.httpGet.path=/ready`.
+Leave liveness and startup on `/health`. Keep the default readiness path
+`/health` if requests must reach the router to scale engines up from zero.
+
 ## Dynamic Router Config
 
 The router can be configured dynamically using a config file when passing the `--dynamic-config-yaml` or

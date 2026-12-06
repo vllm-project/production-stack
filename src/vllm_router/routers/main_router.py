@@ -23,7 +23,11 @@ from fastapi.responses import JSONResponse, Response
 from vllm_router.dynamic_config import get_dynamic_config_watcher
 from vllm_router.log import init_logger
 from vllm_router.protocols import ModelCard, ModelList
-from vllm_router.service_discovery import get_service_discovery
+from vllm_router.routers.routing_logic import (
+    DisaggregatedPrefillOrchestratedRouter,
+    DisaggregatedPrefillRouter,
+)
+from vllm_router.service_discovery import ServiceDiscovery, get_service_discovery
 from vllm_router.services.request_service.request import (
     route_general_request,
     route_general_transcriptions,
@@ -224,6 +228,53 @@ async def get_engine_instances():
     return JSONResponse(content=engines_cards)
 
 
+def _component_failure(discovery: ServiceDiscovery) -> JSONResponse | None:
+    if not discovery.get_health():
+        return JSONResponse(
+            content={"status": "Service discovery module is down."}, status_code=503
+        )
+    if not get_engine_stats_scraper().get_health():
+        return JSONResponse(
+            content={"status": "Engine stats scraper is down."}, status_code=503
+        )
+    return None
+
+
+@main_router.get("/ready")
+async def ready(request: Request) -> Response:
+    """Check current routing eligibility without sending traffic or selecting a worker."""
+    discovery = get_service_discovery()
+    failure = _component_failure(discovery)
+    if failure is not None:
+        return failure
+
+    endpoints = [
+        ep for ep in discovery.get_endpoint_info() if ep.model_names and not ep.sleep
+    ]
+    router = getattr(request.app.state, "router", None)
+    # Disaggregated routing runs before external provider lookup and needs both roles.
+    if router is None:
+        routable = False
+    elif isinstance(
+        router, (DisaggregatedPrefillRouter, DisaggregatedPrefillOrchestratedRouter)
+    ):
+        labels = {ep.model_label for ep in endpoints}
+        routable = not labels.isdisjoint(
+            router.prefill_model_labels or []
+        ) and not labels.isdisjoint(router.decode_model_labels or [])
+    else:
+        registry = getattr(request.app.state, "external_provider_registry", None)
+        routable = bool(endpoints) or (
+            registry is not None and bool(registry.get_all_external_model_ids())
+        )
+
+    if not routable:
+        return JSONResponse(
+            content={"status": "No routable backends."}, status_code=503
+        )
+    return JSONResponse(content={"status": "ready"})
+
+
 @main_router.get("/health")
 async def health() -> Response:
     """
@@ -240,14 +291,9 @@ async def health() -> Response:
         are healthy.
     """
 
-    if not get_service_discovery().get_health():
-        return JSONResponse(
-            content={"status": "Service discovery module is down."}, status_code=503
-        )
-    if not get_engine_stats_scraper().get_health():
-        return JSONResponse(
-            content={"status": "Engine stats scraper is down."}, status_code=503
-        )
+    failure = _component_failure(get_service_discovery())
+    if failure is not None:
+        return failure
 
     if get_dynamic_config_watcher() is not None:
         dynamic_config = get_dynamic_config_watcher().get_current_config()
