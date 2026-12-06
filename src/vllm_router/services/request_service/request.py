@@ -372,12 +372,18 @@ async def process_request(
             except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
                 logger.debug("Cannot parse response as JSON, skipping token tracking")
 
-        # Store in semantic cache if applicable
-        # Use the full response for non-streaming requests, or the last chunk for streaming
-        if request.app.state.semantic_cache_available:
-            cache_chunk = bytes(full_response) if not is_streaming else chunk
+        # Only cache complete JSON responses. A stream can end without a chunk.
+        if (
+            request.app.state.semantic_cache_available
+            and not is_streaming
+            and http_status_code == 200
+            and full_response
+        ):
             await store_in_semantic_cache(
-                endpoint=endpoint, method=request.method, body=body, chunk=cache_chunk
+                endpoint=endpoint,
+                method=request.method,
+                body=body,
+                chunk=bytes(full_response),
             )
         if background_tasks and getattr(request.app.state, "callbacks", None):
             background_tasks.add_task(
