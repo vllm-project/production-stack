@@ -262,7 +262,7 @@ lm://{{ .service_name }}:{{ .port }}
 app.kubernetes.io/instance: {{ .releaseName }}
 app.kubernetes.io/component: serving-engine
 app.kubernetes.io/part-of: {{ .chartName }}
-app.kubernetes.io/managed-by: helm
+app.kubernetes.io/managed-by: Helm
 {{- end -}}
 
 {{/*
@@ -283,7 +283,7 @@ app.kubernetes.io/name: router
 app.kubernetes.io/instance: {{ .releaseName }}
 app.kubernetes.io/component: router
 app.kubernetes.io/part-of: {{ .chartName }}
-app.kubernetes.io/managed-by: helm
+app.kubernetes.io/managed-by: Helm
 {{- end -}}
 
 {{/*
@@ -295,5 +295,5 @@ app.kubernetes.io/name: cache-server
 app.kubernetes.io/instance: {{ .releaseName }}
 app.kubernetes.io/component: cache-server
 app.kubernetes.io/part-of: {{ .chartName }}
-app.kubernetes.io/managed-by: helm
+app.kubernetes.io/managed-by: Helm
 {{- end -}}
