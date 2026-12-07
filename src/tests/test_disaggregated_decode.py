@@ -1,7 +1,7 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import pytest
@@ -10,7 +10,9 @@ from aiohttp.test_utils import TestServer
 from fastapi import BackgroundTasks
 
 from vllm_router.services.request_service.request import (
+    logger,
     route_disaggregated_prefill_request,
+    send_request_to_decode,
 )
 
 
@@ -72,3 +74,31 @@ async def test_decode_response_metadata(status):
         else:
             assert response.headers["Content-Type"] == content_type
             assert b"".join([chunk async for chunk in response.body_iterator]) == body
+
+
+async def test_decoder_stream_failure_is_logged_and_propagated(monkeypatch, caplog):
+    failure = aiohttp.ClientPayloadError("truncated stream")
+
+    async def chunks():
+        yield b"data: first\n\n"
+        raise failure
+
+    client = MagicMock()
+    context = client.post.return_value
+    response = context.__aenter__.return_value = MagicMock(status=200)
+    response.content.iter_any = chunks
+    monkeypatch.setattr(logger, "propagate", True)
+
+    stream = send_request_to_decode(client, "/v1/completions", {}, "stream-id")
+    await anext(stream)  # Headers have already been sent when the body fails.
+    assert await anext(stream) == b"data: first\n\n"
+    with pytest.raises(aiohttp.ClientPayloadError) as exc:
+        await anext(stream)
+    assert exc.value is failure
+    context.__aexit__.assert_awaited_once()
+    assert any(
+        "stream-id" in record.getMessage()
+        and record.exc_info
+        and record.exc_info[1] is failure
+        for record in caplog.records
+    )

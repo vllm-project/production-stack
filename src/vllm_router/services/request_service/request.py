@@ -756,8 +756,12 @@ async def send_request_to_decode(
     async with client.post(endpoint, json=req_data, headers=headers) as response:
         response.raise_for_status()
         yield response.status, response.headers.get("Content-Type", "application/json")
-        async for chunk in response.content.iter_any():
-            yield chunk
+        try:
+            async for chunk in response.content.iter_any():
+                yield chunk
+        except Exception:
+            logger.exception("Decoder stream failed for request %s", request_id)
+            raise
 
 
 async def route_orchestrated_disaggregated_request(
