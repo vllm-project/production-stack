@@ -747,7 +747,7 @@ async def send_request_to_prefiller(
 async def send_request_to_decode(
     client: aiohttp.ClientSession, endpoint: str, req_data: dict, request_id: str
 ):
-    """Asynchronously stream the response from a service using a persistent client."""
+    """Yield decoder response metadata, then stream the body without buffering."""
     headers = {
         "Authorization": f"Bearer {os.environ.get('OPENAI_API_KEY')}",
         "X-Request-Id": request_id,
@@ -755,6 +755,7 @@ async def send_request_to_decode(
 
     async with client.post(endpoint, json=req_data, headers=headers) as response:
         response.raise_for_status()
+        yield response.status, response.headers.get("Content-Type", "application/json")
         async for chunk in response.content.iter_any():
             yield chunk
 
@@ -1022,49 +1023,42 @@ async def route_disaggregated_prefill_request(
             headers={"X-Request-Id": request_id},
         )
 
-    async def generate_stream():
-        try:
-            async for chunk in send_request_to_decode(
-                request.app.state.decode_client, endpoint, request_json, request_id
-            ):
-                yield chunk
-        except aiohttp.ClientResponseError as e:
-            logger.error(f"HTTP error in decoder: {e}", exc_info=True)
-            try:
-                error_text = e.message
-            except Exception:
-                error_text = f"HTTP {e.status}"
-            # Yield error as JSON response
-            error_response = {
+    stream = send_request_to_decode(
+        request.app.state.decode_client, endpoint, request_json, request_id
+    )
+    headers = {"X-Request-Id": request_id}
+    try:
+        # StreamingResponse commits the HTTP status before iterating the body.
+        status, content_type = await anext(stream)
+    except Exception as e:
+        logger.error(f"Decoder request failed: {e}", exc_info=True)
+        if isinstance(e, aiohttp.ClientResponseError) and e.status:
+            status = e.status
+            message = e.message
+            if e.headers and "Retry-After" in e.headers:
+                headers["Retry-After"] = e.headers["Retry-After"]
+        else:
+            status = 503 if isinstance(e, aiohttp.ClientError) else 500
+            message = str(e)
+        return JSONResponse(
+            status_code=status,
+            content={
                 "error": {
-                    "message": f"Decoder error: {error_text}",
+                    "message": f"Decoder error: {message}",
                     "type": "decoder_error",
-                    "code": e.status,
+                    "code": status,
                 }
-            }
-            yield json.dumps(error_response).encode("utf-8")
-        except Exception as e:
-            logger.error(f"Unexpected error in decoder: {e}", exc_info=True)
-            # Yield error as JSON response
-            error_response = {
-                "error": {
-                    "message": f"Decoder error: {str(e)}",
-                    "type": "decoder_error",
-                    "code": 500,
-                }
-            }
-            yield json.dumps(error_response).encode("utf-8")
+            },
+            headers=headers,
+        )
 
     curr_time = time.time()
     logger.info(
         f"Routing request {request_id} with session id None to {request.app.state.decode_client._base_url} at {curr_time}, process time = {curr_time - et:.4f}"
     )
 
-    return StreamingResponse(
-        generate_stream(),
-        media_type="application/json",
-        headers={"X-Request-Id": request_id},
-    )
+    headers["Content-Type"] = content_type
+    return StreamingResponse(stream, status_code=status, headers=headers)
 
 
 async def route_sleep_wakeup_request(
