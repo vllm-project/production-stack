@@ -662,7 +662,7 @@ class LoadAwareRouter(KvawareRouter):
         if not self.instance_map_is_stale(endpoints, layout_info):
             return
 
-        async def query_endpoint(endpoint: EndpointInfo) -> None:
+        async def query_endpoint(endpoint: EndpointInfo) -> tuple[Optional[str], str]:
             event_id = "QueryInst" + str(uuid.uuid4())
             url = endpoint.url if "//" in endpoint.url else "//" + endpoint.url
             query_ip = urlparse(url).hostname or ""
@@ -671,9 +671,23 @@ class LoadAwareRouter(KvawareRouter):
             logger.debug(
                 f"Query ip: {query_ip}, return instance id: {endpoint_instance_id}"
             )
-            self.instance_id_to_ip[endpoint_instance_id.instance_id] = endpoint.url
+            return endpoint_instance_id.instance_id, endpoint.url
 
-        await asyncio.gather(*(query_endpoint(e) for e in endpoints))
+        # Publish only after all queries succeed. A failed gather can leave
+        # sibling queries running after the request has taken the fallback.
+        results = await asyncio.gather(*(query_endpoint(e) for e in endpoints))
+        # LMCache returns None for each unregistered IP. A shared None key
+        # would mask only one stale holder, depending on completion order.
+        missing = {url for iid, url in results if iid is None}
+        if missing:
+            self.instance_id_to_ip = {
+                iid: url
+                for iid, url in self.instance_id_to_ip.items()
+                if url not in missing
+            }
+        self.instance_id_to_ip.update(
+            (iid, url) for iid, url in results if iid is not None
+        )
         logger.info(f"Instance id to ip mapping: {self.instance_id_to_ip}")
 
     async def tokenize_prompt(
@@ -824,20 +838,21 @@ class LoadAwareRouter(KvawareRouter):
             event_id = "Lookup" + str(uuid.uuid4())
             msg = LookupMsg(tokens=token_ids, event_id=event_id)
             lookup_ret = await self.query_manager(msg)
+            logger.debug(f"Lookup return message: {lookup_ret}")
+            layout_info = getattr(lookup_ret, "layout_info", None) or {}
+            if layout_info:
+                await self.refresh_instance_map(endpoints, layout_info)
         except Exception as e:
             # Tokenization (e.g. an engine `/tokenize` error while it restarts)
             # or the controller lookup failed: route without cache information
             # instead of failing the request with an HTTP 500.
             logger.warning(f"loadaware lookup failed, using fallback route: {e!r}")
             return self.fallback_url(endpoints, request_stats, request, request_json)
-        logger.debug(f"Lookup return message: {lookup_ret}")
-        layout_info = getattr(lookup_ret, "layout_info", None) or {}
 
         if not layout_info:
             # Nothing cached anywhere - no benefit term to weigh.
             return self.fallback_url(endpoints, request_stats, request, request_json)
 
-        await self.refresh_instance_map(endpoints, layout_info)
         # Score against the load as of now, not as of this request's arrival:
         # requests routed during the awaits above are missing from the
         # caller's snapshot.

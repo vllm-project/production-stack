@@ -13,6 +13,7 @@ methods under test read, so no LMCache controller (and no network) is
 needed.
 """
 
+from types import SimpleNamespace
 from typing import Any, Dict
 
 import pytest
@@ -435,6 +436,25 @@ async def test_instance_map_refresh_queries_endpoints_concurrently():
     }
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("urls", [(URL_A, URL_B, URL_C), (URL_C, URL_B, URL_A)])
+async def test_refresh_drops_unregistered_holders_but_keeps_live_hits(urls):
+    router = make_router()
+    # A lost its registration and C has not registered yet. Both return
+    # instance_id=None, while the lookup still names the old instance at A.
+    layout = {INST_A: (LOCAL, PROMPT_TOKENS), INST_B: (LOCAL, 512)}
+
+    async def query_manager(msg):
+        return SimpleNamespace(instance_id=INST_B if msg.ip == "10.0.0.2" else None)
+
+    router.query_manager = query_manager
+    fleet = endpoints(*urls)
+    await router.refresh_instance_map(fleet, layout)
+    assert router.select_url(fleet, {}, layout, PROMPT_TOKENS) == URL_B
+    assert router.instance_id_to_ip == {INST_B: URL_B}
+    assert router.instance_map_is_stale(fleet, layout)
+
+
 # --- bursts --------------------------------------------------------------------
 
 
@@ -780,6 +800,30 @@ async def test_route_request_falls_back_when_the_lookup_fails(tokenize_calls):
         {"messages": [{"role": "user", "content": "x"}]},
     )
     assert url == URL_A
+
+
+@pytest.mark.asyncio
+async def test_failed_refresh_falls_back_without_publishing_partial_map(tokenize_calls):
+    router = make_fallback_router()
+    original = router.instance_id_to_ip.copy()
+
+    async def query_manager(msg):
+        if hasattr(msg, "tokens"):
+            return LookupRet({RESTARTED_A: (LOCAL, 3)})
+        if msg.ip == "10.0.0.1":
+            return SimpleNamespace(instance_id=RESTARTED_A)
+        raise TimeoutError("registration lookup failed")
+
+    router.query_manager = query_manager
+    url = await router.route_request(
+        endpoints(URL_A, URL_B),
+        {},
+        {URL_A: busy(qps=5.0), URL_B: busy(qps=1.0)},
+        QpsFallbackRequest(),
+        {"messages": [{"role": "user", "content": "x"}]},
+    )
+    assert url == URL_B
+    assert router.instance_id_to_ip == original
 
 
 @pytest.mark.asyncio
