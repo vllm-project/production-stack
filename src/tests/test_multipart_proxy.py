@@ -1,4 +1,5 @@
 import asyncio
+import time
 from contextlib import AsyncExitStack, asynccontextmanager
 
 import httpx
@@ -28,6 +29,7 @@ from vllm_router.stats.request_stats import (
 )
 from vllm_router.stats.request_stats import SingletonMeta as RequestStatsSingletonMeta
 from vllm_router.stats.request_stats import (
+    get_request_stats_monitor,
     initialize_request_stats_monitor,
 )
 from vllm_router.utils import SingletonMeta
@@ -97,6 +99,43 @@ async def router_client(backend_url, model=AUDIO_MODEL):
             transport=transport, base_url="http://router"
         ) as client:
             yield client
+
+
+@pytest.mark.asyncio
+async def test_cancel_before_multipart_headers_releases_inflight_request():
+    received = asyncio.Event()
+    release = asyncio.Event()
+
+    async def translate(request):
+        await request.read()
+        received.set()
+        await release.wait()
+        return web.json_response({"text": "translated"})
+
+    endpoint = "/v1/audio/translations"
+    async with multipart_backend(endpoint, translate) as backend_url:
+        async with router_client(backend_url) as client:
+            monitor = get_request_stats_monitor()
+            task = asyncio.create_task(
+                client.post(
+                    endpoint,
+                    data={"model": AUDIO_MODEL},
+                    files={"file": ("speech.wav", b"fake-audio", "audio/wav")},
+                )
+            )
+            try:
+                await asyncio.wait_for(received.wait(), timeout=5)
+                pending = monitor.get_request_stats(time.time())[backend_url]
+                assert pending.in_prefill_requests == 1
+            finally:
+                task.cancel()
+                release.set()
+                await asyncio.gather(task, return_exceptions=True)
+
+            assert task.cancelled()
+            stats = monitor.get_request_stats(time.time())[backend_url]
+            assert stats.in_prefill_requests == 0
+            assert stats.finished_requests == 1
 
 
 @pytest.mark.asyncio

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 import json
 import os
 import time
@@ -1356,7 +1357,7 @@ async def proxy_multipart_request(
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=300),
             )
-        except Exception:
+        except (asyncio.CancelledError, Exception):
             request_stats_monitor.on_request_complete(chosen_url, stats_id, time.time())
             raise
 
