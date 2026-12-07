@@ -673,18 +673,24 @@ class LoadAwareRouter(KvawareRouter):
             )
             return endpoint_instance_id.instance_id, endpoint.url
 
-        # Publish only after all queries succeed. A failed gather can leave
-        # sibling queries running after the request has taken the fallback.
-        results = await asyncio.gather(*(query_endpoint(e) for e in endpoints))
-        # LMCache returns None for each unregistered IP. A shared None key
-        # would mask only one stale holder, depending on completion order.
-        missing = {url for iid, url in results if iid is None}
-        if missing:
-            self.instance_id_to_ip = {
-                iid: url
-                for iid, url in self.instance_id_to_ip.items()
-                if url not in missing
-            }
+        tasks = [asyncio.create_task(query_endpoint(e)) for e in endpoints]
+        try:
+            results = await asyncio.gather(*tasks)
+        except BaseException:
+            # A failed gather does not cancel its remaining queries.
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
+        # Replace only the queried URLs. A restart changes the instance ID,
+        # and an unregistered IP has no current ID.
+        queried = {url for _, url in results}
+        self.instance_id_to_ip = {
+            iid: url
+            for iid, url in self.instance_id_to_ip.items()
+            if url not in queried
+        }
         self.instance_id_to_ip.update(
             (iid, url) for iid, url in results if iid is not None
         )

@@ -13,6 +13,7 @@ methods under test read, so no LMCache controller (and no network) is
 needed.
 """
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any, Dict
 
@@ -409,8 +410,6 @@ async def test_no_endpoints_is_a_503_not_a_crash():
 async def test_instance_map_refresh_queries_endpoints_concurrently():
     """The refresh must gather its controller round-trips, not serialize
     them: with two endpoints, both queries must be in flight together."""
-    import asyncio
-
     router = make_router(mapped=False)
     in_flight = 0
     max_in_flight = 0
@@ -453,6 +452,45 @@ async def test_refresh_drops_unregistered_holders_but_keeps_live_hits(urls):
     assert router.select_url(fleet, {}, layout, PROMPT_TOKENS) == URL_B
     assert router.instance_id_to_ip == {INST_B: URL_B}
     assert router.instance_map_is_stale(fleet, layout)
+
+
+@pytest.mark.asyncio
+async def test_refresh_replaces_restarted_ids_only_for_queried_urls():
+    router = make_router()
+    router.instance_id_to_ip[RESTARTED_A] = URL_A
+
+    async def query_manager(msg):
+        return SimpleNamespace(instance_id="new-a")
+
+    router.query_manager = query_manager
+    await router.refresh_instance_map(endpoints(URL_A), {"new-a": (LOCAL, 512)})
+    assert router.instance_id_to_ip == {"new-a": URL_A, INST_B: URL_B}
+
+
+@pytest.mark.asyncio
+async def test_failed_refresh_cancels_and_drains_sibling_query():
+    router = make_router(mapped=False)
+    started = asyncio.Event()
+    cleaned_up = asyncio.Event()
+
+    async def query_manager(msg):
+        if msg.ip == "10.0.0.1":
+            await started.wait()
+            raise TimeoutError("registration lookup failed")
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            cleaned_up.set()
+
+    router.query_manager = query_manager
+    with pytest.raises(TimeoutError, match="registration lookup failed"):
+        await asyncio.wait_for(
+            router.refresh_instance_map(endpoints(URL_A, URL_B), {}), timeout=5
+        )
+    assert cleaned_up.is_set()
+    assert not router.instance_id_to_ip
 
 
 # --- bursts --------------------------------------------------------------------
