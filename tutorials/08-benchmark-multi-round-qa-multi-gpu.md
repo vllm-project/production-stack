@@ -124,7 +124,6 @@ servingEngineSpec:
       enableChunkedPrefill: false
       enablePrefixCaching: true
       maxModelLen: 32000
-      extraArgs: ["--swap-space", 0]
 
     lmcacheConfig:
       enabled: false

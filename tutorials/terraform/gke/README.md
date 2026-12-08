@@ -356,7 +356,7 @@ Import the dashboard using the `vllm-dashboard.json` in this folder.
 The vLLM router can export metrics to Prometheus using the [Prometheus Adapter](https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus-adapter).
 When running the `install.sh` script, the Prometheus Adapter will be installed and configured to export the vLLM metrics.
 
-We provide a minimal example of how to use the Prometheus Adapter to export vLLM metrics. See [prom-adapter.yaml](prom-adapter.yaml) for more details.
+We provide a minimal example of how to use the Prometheus Adapter to export vLLM metrics. See [prom-adapter.yaml](../../../observability/prom-adapter.yaml) for more details.
 
 The exported metrics can be used for different purposes, such as horizontal scaling of the vLLM deployments.
 
