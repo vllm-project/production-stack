@@ -19,6 +19,7 @@ package v1alpha1
 import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 // EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
@@ -118,14 +119,18 @@ type MultiprocessSpec struct {
 	TransferMode string `json:"transferMode,omitempty"`
 
 	// L1SizeGB maps to --l1-size-gb, the host DRAM hot tier in GB. Required
-	// by the server, so the operator always renders it.
-	// +kubebuilder:validation:Minimum=1
+	// by the server, so the operator always renders it. A whole number such
+	// as 20, or a string for a fractional size such as "7.5".
+	// +kubebuilder:validation:XIntOrString
+	// +kubebuilder:validation:XValidation:rule="type(self) != int || self > 0",message="l1SizeGb must be greater than 0"
+	// +kubebuilder:validation:Pattern=`^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$`
 	// +kubebuilder:default=10
-	L1SizeGB int32 `json:"l1SizeGb,omitempty"`
+	L1SizeGB *intstr.IntOrString `json:"l1SizeGb,omitempty"`
 
 	// EvictionPolicy maps to --eviction-policy. Required by the server, so the
-	// operator always renders it.
-	// +kubebuilder:validation:Enum=LRU;IsolatedLRU;noop
+	// operator always renders it. ARC balances recently and frequently reused
+	// keys; IsolatedLRU keeps one LRU list per cache_salt.
+	// +kubebuilder:validation:Enum=LRU;ARC;IsolatedLRU;noop
 	// +kubebuilder:default=LRU
 	EvictionPolicy string `json:"evictionPolicy,omitempty"`
 

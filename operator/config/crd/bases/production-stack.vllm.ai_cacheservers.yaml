@@ -124,9 +124,11 @@ spec:
                     default: LRU
                     description: |-
                       EvictionPolicy maps to --eviction-policy. Required by the server, so the
-                      operator always renders it.
+                      operator always renders it. ARC balances recently and frequently reused
+                      keys; IsolatedLRU keeps one LRU list per cache_salt.
                     enum:
                     - LRU
+                    - ARC
                     - IsolatedLRU
                     - noop
                     type: string
@@ -183,13 +185,19 @@ spec:
                     minimum: 0
                     type: integer
                   l1SizeGb:
+                    anyOf:
+                    - type: integer
+                    - type: string
                     default: 10
                     description: |-
                       L1SizeGB maps to --l1-size-gb, the host DRAM hot tier in GB. Required
-                      by the server, so the operator always renders it.
-                    format: int32
-                    minimum: 1
-                    type: integer
+                      by the server, so the operator always renders it. A whole number such
+                      as 20, or a string for a fractional size such as "7.5".
+                    pattern: ^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$
+                    x-kubernetes-int-or-string: true
+                    x-kubernetes-validations:
+                    - message: l1SizeGb must be greater than 0
+                      rule: type(self) != int || self > 0
                   l2Adapters:
                     description: |-
                       L2Adapters maps to repeated --l2-adapter flags. Each entry is a JSON

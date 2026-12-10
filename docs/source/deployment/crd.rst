@@ -300,7 +300,8 @@ fields left out keep the server's own default):
    * - ``l1SizeGb``
      - ``--l1-size-gb``
      - ``10``
-     - Host DRAM tier in GB. Size the pod's memory above it.
+     - Host DRAM tier in GB: a whole number, or a string such as ``"7.5"``
+       for a fractional size. Size the pod's memory above it.
    * - ``l1InitSizeGb``
      - ``--l1-init-size-gb``
      - server default
@@ -308,7 +309,8 @@ fields left out keep the server's own default):
    * - ``evictionPolicy``
      - ``--eviction-policy``
      - ``LRU``
-     - ``LRU``, ``IsolatedLRU`` or ``noop``.
+     - ``LRU``, ``ARC``, ``IsolatedLRU`` or ``noop``. ``ARC`` needs LMCache
+       0.5.6 or later.
    * - ``chunkSize``
      - ``--chunk-size``
      - ``256``

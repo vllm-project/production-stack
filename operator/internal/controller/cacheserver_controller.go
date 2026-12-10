@@ -169,9 +169,11 @@ func cacheServerCommand(cs *productionstackv1alpha1.CacheServer) []string {
 
 	// --l1-size-gb and --eviction-policy are required by the server, so fall
 	// back to the API defaults when a spec was built without them.
-	l1SizeGB := mp.L1SizeGB
-	if l1SizeGB <= 0 {
-		l1SizeGB = 10
+	l1SizeGB := "10"
+	if mp.L1SizeGB != nil {
+		if v := mp.L1SizeGB.String(); v != "" && v != "0" {
+			l1SizeGB = v
+		}
 	}
 	evictionPolicy := mp.EvictionPolicy
 	if evictionPolicy == "" {
@@ -187,7 +189,7 @@ func cacheServerCommand(cs *productionstackv1alpha1.CacheServer) []string {
 		"server",
 		"--host", "0.0.0.0",
 		"--port", fmt.Sprintf("%d", cs.Spec.Port),
-		"--l1-size-gb", fmt.Sprintf("%d", l1SizeGB),
+		"--l1-size-gb", l1SizeGB,
 		"--eviction-policy", evictionPolicy,
 		"--chunk-size", fmt.Sprintf("%d", chunkSize),
 	}

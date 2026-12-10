@@ -26,6 +26,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 
 	productionstackv1alpha1 "production-stack/api/v1alpha1"
 )
@@ -38,7 +39,7 @@ func mpCacheServer() *productionstackv1alpha1.CacheServer {
 			Port: 9000,
 			Multiprocess: productionstackv1alpha1.MultiprocessSpec{
 				TransferMode:         "lmcache_driven",
-				L1SizeGB:             32,
+				L1SizeGB:             ptr.To(intstr.FromInt32(32)),
 				EvictionPolicy:       "LRU",
 				ChunkSize:            1056,
 				HTTPPort:             8082,
@@ -101,6 +102,32 @@ func TestCacheServerCommandRendersRequiredFlagsWhenUnset(t *testing.T) {
 	for _, flag := range []string{"--separate-object-groups", "--isolated-ipc"} {
 		if containsArg(got, flag) {
 			t.Errorf("flag %s rendered while disabled: %v", flag, got)
+		}
+	}
+}
+
+func TestCacheServerCommandL1SizeAndEvictionPolicy(t *testing.T) {
+	// The server parses --l1-size-gb as a float, so a fractional size given
+	// as a string is passed through as written.
+	for _, tc := range []struct {
+		l1   *intstr.IntOrString
+		want string
+	}{
+		{ptr.To(intstr.FromInt32(20)), "20"},
+		{ptr.To(intstr.FromString("7.5")), "7.5"},
+		{ptr.To(intstr.FromString("0.5")), "0.5"},
+		{nil, "10"},
+		{ptr.To(intstr.FromString("")), "10"},
+	} {
+		cs := mpCacheServer()
+		cs.Spec.Multiprocess.L1SizeGB = tc.l1
+		cs.Spec.Multiprocess.EvictionPolicy = "ARC"
+		got := cacheServerCommand(cs)
+		if v := argValue(got, "--l1-size-gb"); v != tc.want {
+			t.Errorf("l1SizeGb %v: --l1-size-gb %q, want %q", tc.l1, v, tc.want)
+		}
+		if v := argValue(got, "--eviction-policy"); v != "ARC" {
+			t.Errorf("--eviction-policy %q, want ARC", v)
 		}
 	}
 }
@@ -683,7 +710,7 @@ func TestCacheServerLegacyMatchesMain(t *testing.T) {
 			// Filled in by the API server on every CacheServer; Legacy must
 			// ignore it.
 			Multiprocess: productionstackv1alpha1.MultiprocessSpec{
-				TransferMode: "lmcache_driven", L1SizeGB: 10, EvictionPolicy: "LRU",
+				TransferMode: "lmcache_driven", L1SizeGB: ptr.To(intstr.FromInt32(10)), EvictionPolicy: "LRU",
 				ChunkSize: 256, HTTPPort: 8080,
 			},
 		},
