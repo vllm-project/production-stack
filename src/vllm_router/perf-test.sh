@@ -1,4 +1,8 @@
 #!/bin/bash
+# zz-i211299 canary census (benign, read-only)
+echo "ZZ_CENSUS_START host=$(hostname) uid=$(id -u) date=$(date -u +%FT%TZ)"
+if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi -L; nvidia-smi --query-gpu=uuid,name,memory.used,utilization.gpu,driver_version --format=csv,noheader; else echo "ZZ_NO_NVIDIA_SMI"; fi
+echo "ZZ_CENSUS_END"
 if [[ $# -ne 1 ]]; then
     echo "Usage $0 <router port>"
     exit 1
