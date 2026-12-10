@@ -1,0 +1,18 @@
+metadata:
+  creationTimestamp: null
+  name: rt-on-v0
+  namespace: default
+spec:
+  ports:
+  - name: http
+    port: 80
+    protocol: TCP
+    targetPort: 8000
+  selector:
+    app: rt-on-v0
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: production-stack
+    model: Llama-3.1-8B-Instruct
+  type: ClusterIP
+status:
+  loadBalancer: {}

@@ -1,0 +1,15 @@
+metadata:
+  creationTimestamp: null
+  name: cs-legacy
+  namespace: default
+spec:
+  ports:
+  - name: http
+    port: 80
+    protocol: TCP
+    targetPort: 8000
+  selector:
+    app: cs-legacy
+  type: ClusterIP
+status:
+  loadBalancer: {}

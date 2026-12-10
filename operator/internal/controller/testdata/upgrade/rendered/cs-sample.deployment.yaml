@@ -1,0 +1,35 @@
+metadata:
+  creationTimestamp: null
+  name: cs-sample
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cs-sample
+  strategy: {}
+  template:
+    metadata:
+      creationTimestamp: null
+      labels:
+        app: cs-sample
+    spec:
+      containers:
+      - command:
+        - /opt/venv/bin/lmcache_server
+        - 0.0.0.0
+        - "8000"
+        image: docker.io/lmcache/vllm-openai:2025-04-18
+        imagePullPolicy: IfNotPresent
+        name: cache-server
+        ports:
+        - containerPort: 8000
+          name: http
+        resources:
+          limits:
+            cpu: "2"
+            memory: 16Gi
+          requests:
+            cpu: "2"
+            memory: 16Gi
+status: {}
