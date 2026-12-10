@@ -1,0 +1,15 @@
+metadata:
+  creationTimestamp: null
+  name: cs-sample
+  namespace: default
+spec:
+  ports:
+  - name: http
+    port: 80
+    protocol: TCP
+    targetPort: 8000
+  selector:
+    app: cs-sample
+  type: ClusterIP
+status:
+  loadBalancer: {}

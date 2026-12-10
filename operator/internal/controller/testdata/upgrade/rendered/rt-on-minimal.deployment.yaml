@@ -1,0 +1,149 @@
+metadata:
+  creationTimestamp: null
+  name: rt-on-minimal
+  namespace: default
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: rt-on-minimal
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: production-stack
+      model: Llama-3.1-8B-Instruct
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      creationTimestamp: null
+      labels:
+        app: rt-on-minimal
+        app.kubernetes.io/managed-by: kustomize
+        app.kubernetes.io/name: production-stack
+        model: Llama-3.1-8B-Instruct
+    spec:
+      containers:
+      - args:
+        - meta-llama/Llama-3.1-8B-Instruct
+        - --host
+        - 0.0.0.0
+        - --port
+        - "8000"
+        - --enable-lora
+        - --no-enable-chunked-prefill
+        - --no-enable-prefix-caching
+        - --max-model-len
+        - "4096"
+        - --dtype
+        - bfloat16
+        - --tensor-parallel-size
+        - "1"
+        - --max-num-seqs
+        - "32"
+        - --gpu-memory-utilization
+        - "0.8"
+        - --max_loras
+        - "4"
+        - --kv-transfer-config
+        - '{"kv_connector":"LMCacheConnectorV1","kv_role":"kv_both"}'
+        command:
+        - /opt/venv/bin/vllm
+        - serve
+        env:
+        - name: VLLM_USE_V1
+          value: "1"
+        - name: VLLM_ALLOW_RUNTIME_LORA_UPDATING
+          value: "True"
+        - name: LMCACHE_LOG_LEVEL
+          value: DEBUG
+        - name: LMCACHE_USE_EXPERIMENTAL
+          value: "True"
+        - name: VLLM_RPC_TIMEOUT
+          value: "1000000"
+        - name: LMCACHE_LOCAL_CPU
+          value: "True"
+        - name: LMCACHE_MAX_LOCAL_CPU_SIZE
+          value: 4Gi
+        - name: LMCACHE_LOCAL_DISK
+          value: "True"
+        - name: LMCACHE_MAX_LOCAL_DISK_SIZE
+          value: 8Gi
+        - name: HF_HOME
+          value: /data
+        - name: HF_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: token
+              name: huggingface-token
+        image: docker.io/lmcache/vllm-openai:2025-05-27-v1
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 10
+          httpGet:
+            path: /health
+            port: 8000
+            scheme: HTTP
+          initialDelaySeconds: 10
+          periodSeconds: 20
+          successThreshold: 1
+          timeoutSeconds: 3
+        name: vllm
+        ports:
+        - containerPort: 8000
+          name: http
+        readinessProbe:
+          failureThreshold: 10
+          httpGet:
+            path: /health
+            port: 8000
+            scheme: HTTP
+          initialDelaySeconds: 10
+          periodSeconds: 20
+          successThreshold: 1
+          timeoutSeconds: 5
+        resources:
+          limits:
+            cpu: "5"
+            memory: 32Gi
+            nvidia.com/gpu: "1"
+          requests:
+            cpu: "5"
+            memory: 32Gi
+            nvidia.com/gpu: "1"
+        startupProbe:
+          failureThreshold: 100
+          httpGet:
+            path: /health
+            port: 8000
+            scheme: HTTP
+          initialDelaySeconds: 120
+          periodSeconds: 20
+          timeoutSeconds: 3
+        volumeMounts:
+        - mountPath: /data
+          name: pvc-storage
+      - env:
+        - name: PORT
+          value: "30090"
+        - name: LORA_DOWNLOAD_BASE_DIR
+          value: /data/lora-adapters
+        image: docker.io/lmcache/lmstack-sidecar:latest
+        imagePullPolicy: Always
+        name: sidecar
+        resources:
+          limits:
+            cpu: 500m
+            memory: 128Mi
+            nvidia.com/gpu: "0"
+          requests:
+            cpu: 500m
+            memory: 128Mi
+            nvidia.com/gpu: "0"
+        volumeMounts:
+        - mountPath: /data
+          name: pvc-storage
+      runtimeClassName: nvidia
+      volumes:
+      - name: pvc-storage
+        persistentVolumeClaim:
+          claimName: rt-on-minimal
+status: {}
