@@ -179,6 +179,8 @@ metadata:
 spec:
   template:
     spec:
+      nodeSelector:
+        kubernetes.azure.com/mode: system
       restartPolicy: Never
       containers:
         - name: hf-downloader
@@ -228,15 +230,11 @@ servingEngineSpec:
         - name: shared-model-store
           persistentVolumeClaim:
             claimName: vllm-model-store
-            readOnly: true
-        - name: shared-compile-cache
-          persistentVolumeClaim:
-            claimName: vllm-model-store
       extraVolumeMounts:
         - name: shared-model-store
           mountPath: /models
           readOnly: true
-        - name: shared-compile-cache
+        - name: shared-model-store
           mountPath: /cache/vllm
           subPath: vllm-compile-cache
 ```
