@@ -1153,6 +1153,7 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
+        "description": "Mean time per request waiting in the queue, weighted by request count across replicas.",
         "fieldConfig": {
           "defaults": {
             "color": {
@@ -1203,7 +1204,8 @@
                   "value": 80
                 }
               ]
-            }
+            },
+            "unit": "s"
           },
           "overrides": []
         },
@@ -1234,17 +1236,17 @@
             },
             "disableTextWrap": false,
             "editorMode": "code",
-            "expr": "rate(vllm:request_queue_time_seconds_sum{model_name=\"$model_name\"}[$__rate_interval])",
+            "expr": "sum(rate(vllm:request_queue_time_seconds_sum{model_name=\"$model_name\"}[$__rate_interval]))\n/\n(sum(rate(vllm:request_queue_time_seconds_count{model_name=\"$model_name\"}[$__rate_interval])) > 0)",
             "fullMetaSearch": false,
             "includeNullMetadata": true,
             "instant": false,
-            "legendFormat": "__auto",
+            "legendFormat": "Queue",
             "range": true,
             "refId": "A",
             "useBackend": false
           }
         ],
-        "title": "Queue Time",
+        "title": "Mean Queue Time",
         "type": "timeseries"
       },
       {
@@ -1253,6 +1255,7 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
+        "description": "Mean time per request in each phase, weighted by observation count across replicas.",
         "fieldConfig": {
           "defaults": {
             "color": {
@@ -1303,7 +1306,8 @@
                   "value": 80
                 }
               ]
-            }
+            },
+            "unit": "s"
           },
           "overrides": []
         },
@@ -1334,7 +1338,7 @@
             },
             "disableTextWrap": false,
             "editorMode": "code",
-            "expr": "rate(vllm:request_prefill_time_seconds_sum{model_name=\"$model_name\"}[$__rate_interval])",
+            "expr": "sum(rate(vllm:request_prefill_time_seconds_sum{model_name=\"$model_name\"}[$__rate_interval]))\n/\n(sum(rate(vllm:request_prefill_time_seconds_count{model_name=\"$model_name\"}[$__rate_interval])) > 0)",
             "fullMetaSearch": false,
             "includeNullMetadata": true,
             "instant": false,
@@ -1349,7 +1353,7 @@
               "uid": "${DS_PROMETHEUS}"
             },
             "editorMode": "code",
-            "expr": "rate(vllm:request_decode_time_seconds_sum{model_name=\"$model_name\"}[$__rate_interval])",
+            "expr": "sum(rate(vllm:request_decode_time_seconds_sum{model_name=\"$model_name\"}[$__rate_interval]))\n/\n(sum(rate(vllm:request_decode_time_seconds_count{model_name=\"$model_name\"}[$__rate_interval])) > 0)",
             "hide": false,
             "instant": false,
             "legendFormat": "Decode",
@@ -1357,7 +1361,7 @@
             "refId": "B"
           }
         ],
-        "title": "Requests Prefill and Decode Time",
+        "title": "Mean Prefill and Decode Time",
         "type": "timeseries"
       },
       {
