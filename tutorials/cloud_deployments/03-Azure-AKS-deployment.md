@@ -97,7 +97,9 @@ This command downloads the kubeconfig file for the AKS cluster. The file is stor
 
 ### Step 2: Add GPUs
 
-#### 2.1: Add GPU Node Pool
+#### 2.1: Add an AKS-Managed GPU Node Pool
+
+> Requires Azure CLI **2.85.0 or later**. With `--enable-managed-gpu=true`, AKS automatically installs and manages the NVIDIA GPU driver, Kubernetes device plugin, DCGM metrics exporter, and GPU health signals — no manual `nvidia-device-plugin` DaemonSet is needed. See [AKS-managed GPU node pools](https://learn.microsoft.com/en-us/azure/aks/aks-managed-gpu-nodes?tabs=add-ubuntu-gpu-node-pool).
 
 ```bash
 az aks nodepool add \
@@ -105,18 +107,15 @@ az aks nodepool add \
     --resource-group "${AZURE_RESOURCE_GROUP}" \
     --cluster-name "${CLUSTER_NAME}" \
     --node-count "${GPU_NODE_COUNT}" \
-    --node-vm-size "${GPU_VM_SIZE}"
+    --node-vm-size "${GPU_VM_SIZE}" \
+    --enable-managed-gpu=true
 ```
 
-This command adds specified number of GPU nodes to the AKS cluster.
-
-#### 2.2: Deploy NVIDIA Device Plugin
+Verify the GPU node advertises `nvidia.com/gpu`:
 
 ```bash
-kubectl apply -f "${SCRIPT_DIR}/nvidia-device-plugin-ds.yaml"
+kubectl get nodes -o custom-columns="NAME:.metadata.name,GPUS:.status.allocatable.nvidia\.com/gpu,DCGM:.metadata.labels.kubernetes\.azure\.com/dcgm-exporter"
 ```
-
-This command deploys the NVIDIA device plugin to the AKS cluster. The NVIDIA device plugin allows Kubernetes to access the GPUs on the nodes.
 
 ### Step 3: Deploy the Application Using Helm
 

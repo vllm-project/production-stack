@@ -55,17 +55,18 @@ function deploy_aks() {
 }
 
 function add_nodepool() {
-    echo "Adding GPU node pool: ${GPU_NODE_POOL_NAME}"
+    echo "Adding AKS-managed GPU node pool: ${GPU_NODE_POOL_NAME}"
+    # Uses AKS-managed GPU node pools (requires Azure CLI >= 2.85.0):
+    # https://learn.microsoft.com/en-us/azure/aks/aks-managed-gpu-nodes?tabs=add-ubuntu-gpu-node-pool
+    # AKS automatically installs and manages the NVIDIA GPU driver, Kubernetes
+    # device plugin, DCGM metrics exporter, and GPU health signals.
     az aks nodepool add \
         --name "${GPU_NODE_POOL_NAME}" \
         --resource-group "${AZURE_RESOURCE_GROUP}" \
         --cluster-name "${CLUSTER_NAME}" \
         --node-count "${GPU_NODE_COUNT}" \
-        --node-vm-size "${GPU_VM_SIZE}"
-}
-
-function install_nvidia_device_plugin() {
-    kubectl apply -f "${SCRIPT_DIR}/nvidia-device-plugin-ds.yaml"
+        --node-vm-size "${GPU_VM_SIZE}" \
+        --enable-managed-gpu=true
 }
 
 function deploy_vllm_stack() {
@@ -89,7 +90,6 @@ case $PARAM in
 setup)
     deploy_aks
     add_nodepool
-    install_nvidia_device_plugin
     deploy_vllm_stack "${2:-}"
     ;;
 cleanup)
