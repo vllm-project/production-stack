@@ -12,6 +12,11 @@ USER_NAME="${USER_NAME:-azureuser}"
 GPU_NODE_POOL_NAME="${GPU_NODE_POOL_NAME:-gpunodes}"
 GPU_NODE_COUNT="${GPU_NODE_COUNT:-1}"
 
+# Optional: existing Azure Container Registry name or resource ID to attach to AKS (grants AcrPull)
+ACR_NAME="${ACR_NAME:-}"
+# Enable Azure Blob Storage CSI driver on the AKS cluster
+ENABLE_BLOB_CSI="${ENABLE_BLOB_CSI:-true}"
+
 # Find more GPU VM sizes: https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/overview#gpu-accelerated
 GPU_VM_SIZE="${GPU_VM_SIZE:-Standard_NC48ads_A100_v4}"
 
@@ -22,6 +27,14 @@ function deploy_aks() {
         --location "${AZURE_REGION}"
 
     echo "Creating AKS cluster: ${CLUSTER_NAME}"
+    local extra_args=()
+    if [ -n "${ACR_NAME}" ]; then
+        extra_args+=(--attach-acr "${ACR_NAME}")
+    fi
+    if [ "${ENABLE_BLOB_CSI}" = "true" ]; then
+        extra_args+=(--enable-blob-driver)
+    fi
+
     az aks create \
         --resource-group "${AZURE_RESOURCE_GROUP}" \
         --name "${CLUSTER_NAME}" \
@@ -32,7 +45,8 @@ function deploy_aks() {
         --location "${AZURE_REGION}" \
         --admin-username "${USER_NAME}" \
         --generate-ssh-keys \
-        --os-sku Ubuntu
+        --os-sku Ubuntu \
+        "${extra_args[@]}"
 
     az aks get-credentials \
         --resource-group "${AZURE_RESOURCE_GROUP}" \
@@ -41,17 +55,18 @@ function deploy_aks() {
 }
 
 function add_nodepool() {
-    echo "Adding GPU node pool: ${GPU_NODE_POOL_NAME}"
+    echo "Adding AKS-managed GPU node pool: ${GPU_NODE_POOL_NAME}"
+    # Uses AKS-managed GPU node pools (requires Azure CLI >= 2.85.0):
+    # https://learn.microsoft.com/en-us/azure/aks/aks-managed-gpu-nodes?tabs=add-ubuntu-gpu-node-pool
+    # AKS automatically installs and manages the NVIDIA GPU driver, Kubernetes
+    # device plugin, DCGM metrics exporter, and GPU health signals.
     az aks nodepool add \
         --name "${GPU_NODE_POOL_NAME}" \
         --resource-group "${AZURE_RESOURCE_GROUP}" \
         --cluster-name "${CLUSTER_NAME}" \
         --node-count "${GPU_NODE_COUNT}" \
-        --node-vm-size "${GPU_VM_SIZE}"
-}
-
-function install_nvidia_device_plugin() {
-    kubectl apply -f "${SCRIPT_DIR}/nvidia-device-plugin-ds.yaml"
+        --node-vm-size "${GPU_VM_SIZE}" \
+        --enable-managed-gpu=true
 }
 
 function deploy_vllm_stack() {
@@ -75,7 +90,6 @@ case $PARAM in
 setup)
     deploy_aks
     add_nodepool
-    install_nvidia_device_plugin
     deploy_vllm_stack "${2:-}"
     ;;
 cleanup)
