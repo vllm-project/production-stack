@@ -652,6 +652,10 @@ async def route_general_request(
                 request.app.state.router,
                 (KvawareRouter, PrefixAwareRouter, SessionRouter, PriorityRouter),
             ):
+                # Other requests may have been dispatched or completed while
+                # the previous attempt was waiting for backend headers.
+                monitor = request.app.state.request_stats_monitor
+                request_stats = monitor.get_request_stats(time.time())
                 server_url = await request.app.state.router.route_request(
                     remaining, engine_stats, request_stats, request, request_json
                 )

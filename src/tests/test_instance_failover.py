@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from vllm_router.routers.routing_logic import (
+    PriorityRouter,
     RoundRobinRouter,
     RoutingLogic,
     initialize_routing_logic,
@@ -138,6 +139,51 @@ async def test_retries_on_failure_with_different_url(setup):
     assert resp.status_code == 200
     assert len(urls_called) == 2
     assert urls_called[0] != urls_called[1]
+
+
+@pytest.mark.asyncio
+async def test_priority_retry_uses_current_load(setup):
+    from vllm_router.services.request_service.request import (
+        get_service_discovery,
+        route_general_request,
+    )
+
+    req, _ = setup
+    router = PriorityRouter()
+    router.max_instance_failover_reroute_attempts = 1
+    req.app.state.router = router
+    req.headers["x-request-priority"] = "-1"
+    first, second = (ep.url for ep in ENDPOINTS)
+    third = "http://engine3"
+    get_service_discovery().get_endpoint_info.return_value = [
+        *ENDPOINTS,
+        EndpointInfo(url=third),
+    ]
+
+    def load(count):
+        return MagicMock(in_prefill_requests=count, in_decoding_requests=0)
+
+    monitor = req.app.state.request_stats_monitor
+    monitor.get_request_stats.return_value = {second: load(1), third: load(2)}
+    attempts = []
+
+    async def fail_then_ok(request, body, server_url, *args, **kwargs):
+        attempts.append(server_url)
+        if len(attempts) == 1:
+            # Other traffic made engine2 busier while engine1 was connecting.
+            monitor.get_request_stats.return_value = {second: load(3), third: load(2)}
+            raise ConnectionError("down")
+        yield MOCK_HEADERS, 200
+        yield b"done"
+
+    with patch(
+        "vllm_router.services.request_service.request.process_request",
+        side_effect=fail_then_ok,
+    ):
+        resp = await route_general_request(req, "/v1/chat/completions", MagicMock())
+
+    assert resp.status_code == 200
+    assert attempts == [first, third]
 
 
 @pytest.mark.asyncio
