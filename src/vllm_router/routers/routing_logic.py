@@ -219,7 +219,14 @@ class RoundRobinRouter(RoutingInterface):
             request (Request): The incoming request
         """
         endpoint_urls = self._endpoint_key(endpoints)
-        idx = self._next_index.get(endpoint_urls, 0)
+        idx = self._next_index.get(endpoint_urls)
+        if idx is None:
+            # Start a newly observed endpoint set at a random offset instead
+            # of 0, so a fleet change (scale up/down, rolling restart) does
+            # not deterministically send every router's first request to the
+            # first sorted endpoint and overload a single instance. Keep the
+            # initial cold-start set deterministic at 0.
+            idx = random.randrange(len(endpoint_urls)) if self._next_index else 0
         if (
             len(self._next_index) >= self._MAX_CACHE_SIZE
             and endpoint_urls not in self._next_index
