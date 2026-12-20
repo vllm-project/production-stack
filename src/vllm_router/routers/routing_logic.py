@@ -343,7 +343,10 @@ class KvawareRouter(RoutingInterface):
         if (
             isinstance(prompt, list)
             and prompt
-            and all(type(token) is int and token >= 0 for token in prompt)
+            and all(
+                isinstance(token, int) and not isinstance(token, bool) and token >= 0
+                for token in prompt
+            )
         ):
             return prompt
         return self._get_tokenizer(endpoints).encode(prompt)

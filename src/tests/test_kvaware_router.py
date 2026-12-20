@@ -257,7 +257,10 @@ async def test_token_id_prompt_routes_to_cached_replica(router_cls, monkeypatch)
     assert selected == warm
 
 
-@pytest.mark.parametrize("prompt", [["one", "two"], [[1, 2], [3]], [1, False], []])
+@pytest.mark.parametrize(
+    "prompt",
+    [["one", "two"], [[1, 2], [3]], [1, False], [True], [0, -1], [0, 1.0], []],
+)
 def test_only_a_single_token_sequence_bypasses_encoding(prompt):
     router = KvawareRouter.__new__(KvawareRouter)
     router.tokenizers = {"test-model": SimpleNamespace(encode=lambda _: [17])}
