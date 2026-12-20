@@ -128,6 +128,44 @@ def test_roundrobin_keeps_state_when_endpoint_order_changes():
     )
 
 
+def test_roundrobin_new_endpoint_set_starts_at_random_offset(monkeypatch):
+    """
+    A new endpoint set must not default to index 0 (the first sorted
+    endpoint); otherwise every router resets onto the same instance when the
+    inference fleet changes, causing a thundering herd.
+    """
+    router = RoundRobinRouter()
+    request = generate_request()
+    # Establish the first endpoint set before the fleet changes.
+    assert (
+        router.route_request(
+            [EndpointInfo(url="a0"), EndpointInfo(url="a1")], {}, {}, request
+        )
+        == "a0"
+    )
+
+    random_calls = []
+
+    def fake_randrange(upper):
+        random_calls.append(upper)
+        return 1
+
+    monkeypatch.setattr(
+        "vllm_router.routers.routing_logic.random.randrange", fake_randrange
+    )
+    endpoints = [
+        EndpointInfo(url="a0"),
+        EndpointInfo(url="a1"),
+        EndpointInfo(url="a2"),
+    ]
+
+    assert router.route_request(endpoints, {}, {}, request) == "a1"
+    assert random_calls == [3]
+    # Round-robin continues from the chosen offset without re-randomizing.
+    assert router.route_request(endpoints, {}, {}, request) == "a2"
+    assert random_calls == [3]
+
+
 def test_roundrobin_rejects_empty_endpoint_list():
     router = RoundRobinRouter()
 
