@@ -1015,6 +1015,12 @@ class PriorityRouter(RoutingInterface):
 
         return self.priority_default
 
+    def apply_priority(self, request: Request, request_json: Dict) -> int:
+        """Resolve and forward the priority even when the caller chose the engine."""
+        priority = self.extract_priority(request, request_json)
+        request_json[self.priority_field] = priority
+        return priority
+
     def _engine_load(self, url: str, request_stats: Dict[str, RequestStats]) -> float:
         """Live, router-local load: in-flight prefill + decode requests."""
         stat = request_stats.get(url)
@@ -1056,8 +1062,7 @@ class PriorityRouter(RoutingInterface):
             )
             self._warned_scheduling_policy = True
 
-        priority = self.extract_priority(request, request_json)
-        request_json[self.priority_field] = priority
+        priority = self.apply_priority(request, request_json)
 
         endpoint_urls = tuple(sorted(endpoint.url for endpoint in endpoints))
 

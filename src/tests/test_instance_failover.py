@@ -221,3 +221,42 @@ async def test_http_exception_not_retried(setup):
             await route_general_request(req, "/v1/chat/completions", MagicMock())
 
     assert call_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "headers,expected",
+    [({"x-request-priority": "-7"}, -7), ({}, 3)],
+)
+async def test_pinned_request_forwards_priority(setup, headers, expected):
+    from vllm_router.services.request_service.request import (
+        get_service_discovery,
+        route_general_request,
+    )
+
+    req, _ = setup
+    req.app.state.router = initialize_routing_logic(
+        RoutingLogic.PRIORITY, priority_default=3
+    )
+    req.query_params = {"id": "second"}
+    req.headers.update(headers)
+    get_service_discovery().get_endpoint_info.return_value = [
+        EndpointInfo(url="http://engine1", Id="first"),
+        EndpointInfo(url="http://engine2", Id="second"),
+    ]
+    forwarded = []
+
+    async def capture(request, body, server_url, *args, **kwargs):
+        forwarded.append((server_url, json.loads(body).get("priority")))
+        yield MOCK_HEADERS, 200
+        yield b"done"
+
+    with patch(
+        "vllm_router.services.request_service.request.process_request",
+        side_effect=capture,
+    ):
+        resp = await route_general_request(req, "/v1/chat/completions", MagicMock())
+
+    assert resp.status_code == 200
+    assert forwarded == [("http://engine2", expected)]
+    req.app.state.request_stats_monitor.get_request_stats.assert_not_called()
