@@ -187,6 +187,52 @@ async def test_priority_retry_uses_current_load(setup):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("pinned", [False, True])
+async def test_retry_uses_current_serving_endpoints(setup, pinned):
+    from vllm_router.services.request_service.request import (
+        get_service_discovery,
+        route_general_request,
+    )
+
+    req, router = setup
+    router.max_instance_failover_reroute_attempts = 3
+    if pinned:
+        req.query_params = {"id": "first"}
+    first = EndpointInfo("http://engine1", Id="first")
+    removed = EndpointInfo("http://engine2", Id="second")
+    replacement = EndpointInfo("http://engine5", Id="fifth")
+    discovery = get_service_discovery()
+    discovery.get_endpoint_info.return_value = [first, removed]
+    attempts = []
+
+    async def fail_then_ok(request, body, server_url, *args, **kwargs):
+        attempts.append(server_url)
+        if len(attempts) == 1:
+            discovery.get_endpoint_info.return_value = [
+                first,
+                EndpointInfo("http://engine3", sleep=True),
+                EndpointInfo("http://engine4", model_names=["other"]),
+                replacement,
+            ]
+            raise ConnectionError("down")
+        yield MOCK_HEADERS, 200
+        yield b"done"
+
+    with patch(
+        "vllm_router.services.request_service.request.process_request",
+        side_effect=fail_then_ok,
+    ):
+        if pinned:
+            with pytest.raises(ConnectionError, match="down"):
+                await route_general_request(req, "/v1/completions", MagicMock())
+            assert attempts == [first.url]
+        else:
+            resp = await route_general_request(req, "/v1/completions", MagicMock())
+            assert resp.status_code == 200
+            assert attempts == [first.url, replacement.url]
+
+
+@pytest.mark.asyncio
 async def test_raises_after_all_attempts_exhausted(setup):
     req, router = setup
 

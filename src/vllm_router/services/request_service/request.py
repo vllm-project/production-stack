@@ -540,27 +540,18 @@ async def route_general_request(
     if hasattr(service_discovery, "has_ever_seen_model"):
         model_ever_existed = service_discovery.has_ever_seen_model(requested_model)
 
-    if not request_endpoint:
-        endpoints = list(
-            filter(
-                lambda x: requested_model in x.model_names and not x.sleep,
-                endpoints,
-            )
+    def matches_request(ep):
+        return (
+            requested_model in ep.model_names
+            and not ep.sleep
+            and (not request_endpoint or ep.Id == request_endpoint)
         )
+
+    endpoints = [ep for ep in endpoints if matches_request(ep)]
+    if not request_endpoint:
         engine_stats = request.app.state.engine_stats_scraper.get_engine_stats()
         request_stats = request.app.state.request_stats_monitor.get_request_stats(
             time.time()
-        )
-    else:
-        endpoints = list(
-            filter(
-                lambda x: (
-                    requested_model in x.model_names
-                    and x.Id == request_endpoint
-                    and not x.sleep
-                ),
-                endpoints,
-            )
         )
 
     # Track all valid incoming requests
@@ -643,7 +634,12 @@ async def route_general_request(
 
     for attempt in range(max_attempts):
         if attempt > 0:
-            remaining = [ep for ep in endpoints if ep.url not in error_urls]
+            # Pods can drain or be replaced while we wait for backend headers.
+            remaining = [
+                ep
+                for ep in get_service_discovery().get_endpoint_info()
+                if ep.url not in error_urls and matches_request(ep)
+            ]
             if not remaining:
                 break
             if request_endpoint:
