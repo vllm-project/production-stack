@@ -220,3 +220,46 @@ async def test_kvaware_refreshes_unknown_dead_holder_and_uses_live_match():
     )
 
     assert selected == url_b
+
+
+@pytest.mark.parametrize("router_cls", [KvawareRouter, routing_logic.LoadAwareRouter])
+@pytest.mark.asyncio
+async def test_token_id_prompt_routes_to_cached_replica(router_cls, monkeypatch):
+    cold = "http://10.0.0.1:8000"
+    warm = "http://10.0.0.2:8000"
+    router = router_cls.__new__(router_cls)
+    router.instance_id_to_ip = {"cold": cold, "warm": warm}
+    router.threshold = 0
+    router.beta = 0.1
+    router.hash_ring = routing_logic.HashRing()
+    router.session_key = None
+    prompt = [0, 42, 42, 17]
+    lookups = []
+
+    async def query_manager(msg):
+        lookups.append(msg.tokens)
+        return SimpleNamespace(layout_info={"warm": ("LocalCPUBackend", len(prompt))})
+
+    router.query_manager = query_manager
+    monkeypatch.setattr(router, "_get_tokenizer", lambda _: pytest.fail("local encode"))
+    monkeypatch.setattr(
+        routing_logic.requests, "post", lambda *a, **kw: pytest.fail("remote /tokenize")
+    )
+    selected = await router.route_request(
+        [EndpointInfo(cold), EndpointInfo(warm)],
+        {},
+        {},
+        SimpleNamespace(headers={}),
+        {"prompt": prompt},
+    )
+
+    assert lookups == [[0, 42, 42, 17]]
+    assert selected == warm
+
+
+@pytest.mark.parametrize("prompt", [["one", "two"], [[1, 2], [3]], [1, False], []])
+def test_only_a_single_token_sequence_bypasses_encoding(prompt):
+    router = KvawareRouter.__new__(KvawareRouter)
+    router.tokenizers = {"test-model": SimpleNamespace(encode=lambda _: [17])}
+
+    assert router._prompt_tokens([EndpointInfo("http://engine")], prompt) == [17]

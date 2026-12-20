@@ -337,6 +337,17 @@ class KvawareRouter(RoutingInterface):
             self.tokenizers[model_name] = AutoTokenizer.from_pretrained(model_name)
         return self.tokenizers[model_name]
 
+    def _prompt_tokens(self, endpoints: List[EndpointInfo], prompt) -> List[int]:
+        # A pretokenized completion already supplies the IDs LMCache looks up.
+        # Batched prompts represent separate sequences and cannot be flattened.
+        if (
+            isinstance(prompt, list)
+            and prompt
+            and all(type(token) is int and token >= 0 for token in prompt)
+        ):
+            return prompt
+        return self._get_tokenizer(endpoints).encode(prompt)
+
     def start_kv_manager(self):
         """
         Start the kv manager
@@ -397,8 +408,7 @@ class KvawareRouter(RoutingInterface):
         # Local-first tokenization, fall back to remote "/tokenize" API on failure
         # TODO (Yuhan): Handle chat completions
         try:
-            tokenizer = self._get_tokenizer(endpoints)
-            token_ids = tokenizer.encode(request_json.get("prompt", ""))
+            token_ids = self._prompt_tokens(endpoints, request_json.get("prompt", ""))
         except Exception:
             # Remote /tokenize fallback (let errors bubble up to keep behavior simple)
             remote_url = endpoints[0].url + "/tokenize"
@@ -692,8 +702,7 @@ class LoadAwareRouter(KvawareRouter):
         if "messages" in request_json:
             return await self._tokenize_chat(endpoints, request_json)
         try:
-            tokenizer = self._get_tokenizer(endpoints)
-            return tokenizer.encode(request_json.get("prompt", ""))
+            return self._prompt_tokens(endpoints, request_json.get("prompt", ""))
         except Exception:
             remote_url = endpoints[0].url + "/tokenize"
             headers = {"Content-Type": "application/json"}
