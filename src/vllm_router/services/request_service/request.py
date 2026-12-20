@@ -590,6 +590,9 @@ async def route_general_request(
     logger.debug(f"Routing request {request_id} for model: {requested_model}")
     if request_endpoint:
         server_url = endpoints[0].url
+        router = request.app.state.router
+        if isinstance(router, PriorityRouter):
+            router.apply_priority(request, request_json)
         logger.debug(
             f"Routing request {request_id} to engine with Id: {endpoints[0].Id}"
         )
