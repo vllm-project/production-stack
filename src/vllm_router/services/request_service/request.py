@@ -642,21 +642,35 @@ async def route_general_request(
             ]
             if not remaining:
                 break
+            router = request.app.state.router
             if request_endpoint:
                 server_url = remaining[0].url
             elif isinstance(
-                request.app.state.router,
+                router,
                 (KvawareRouter, PrefixAwareRouter, SessionRouter, PriorityRouter),
             ):
                 # Other requests may have been dispatched or completed while
                 # the previous attempt was waiting for backend headers.
                 monitor = request.app.state.request_stats_monitor
                 request_stats = monitor.get_request_stats(time.time())
-                server_url = await request.app.state.router.route_request(
+                server_url = await router.route_request(
                     remaining, engine_stats, request_stats, request, request_json
                 )
+                # KV and load-aware placement can wait on tokenization or the
+                # cache controller. A stale choice uses one reroute attempt
+                # without sending the request to a no-longer-serving pod.
+                if isinstance(router, KvawareRouter) and not any(
+                    ep.url == server_url and matches_request(ep)
+                    for ep in get_service_discovery().get_endpoint_info()
+                ):
+                    logger.info(
+                        "Skipping retry for %s on unavailable engine %s",
+                        request_id,
+                        server_url,
+                    )
+                    continue
             else:
-                server_url = request.app.state.router.route_request(
+                server_url = router.route_request(
                     remaining, engine_stats, request_stats, request
                 )
             logger.info(
