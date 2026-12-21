@@ -189,15 +189,25 @@ async def test_kvaware_ignores_cached_dead_holder(instance_map):
 
 
 @pytest.mark.asyncio
-async def test_kvaware_refreshes_unknown_dead_holder_and_uses_live_match():
+@pytest.mark.parametrize(
+    "url_b",
+    [
+        "http://10.0.0.2:8000",
+        "https://10.0.0.2",
+        "http://10.0.0.2:8000/models:v1",
+        "10.0.0.2:8000",
+        "//10.0.0.2:8000",
+    ],
+)
+async def test_kvaware_refreshes_unknown_dead_holder_and_uses_live_match(url_b):
     url_a = "http://10.0.0.1:8000"
-    url_b = "http://10.0.0.2:8000"
     router = KvawareRouter.__new__(KvawareRouter)
     router.tokenizers = {"test-model": Tokenizer()}
     router.threshold = 1000
     router.session_key = "x-session-id"
     router.hash_ring = routing_logic.HashRing()
     router.instance_id_to_ip = {"instance-b": url_b}
+    queried_ips = []
 
     async def query_manager(msg):
         if hasattr(msg, "tokens"):
@@ -207,7 +217,8 @@ async def test_kvaware_refreshes_unknown_dead_holder_and_uses_live_match():
                     "instance-b": ("LocalCPUBackend", 800),
                 }
             )
-        instance_id = "instance-a" if msg.ip == "10.0.0.1" else "instance-b"
+        queried_ips.append(msg.ip)
+        instance_id = {"10.0.0.1": "instance-a", "10.0.0.2": "instance-b"}.get(msg.ip)
         return SimpleNamespace(instance_id=instance_id)
 
     router.query_manager = query_manager
@@ -219,4 +230,5 @@ async def test_kvaware_refreshes_unknown_dead_holder_and_uses_live_match():
         {"prompt": "test"},
     )
 
+    assert sorted(queried_ips) == ["10.0.0.1", "10.0.0.2"]
     assert selected == url_b
