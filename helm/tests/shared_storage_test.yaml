@@ -145,6 +145,7 @@ tests:
     set:
       sharedPvcStorage:
         enabled: true
+        nfs: null
         size: 50Gi
         accessModes:
           - ReadWriteMany

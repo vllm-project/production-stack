@@ -1,5 +1,6 @@
 {{- if .Values.sharedPvcStorage.enabled }}
-{{- $staticVolume := or .Values.sharedPvcStorage.hostPath (and .Values.sharedPvcStorage.nfs.server .Values.sharedPvcStorage.nfs.path) }}
+{{- $nfs := .Values.sharedPvcStorage.nfs | default dict }}
+{{- $staticVolume := or .Values.sharedPvcStorage.hostPath (and $nfs.server $nfs.path) }}
 {{- if $staticVolume }}
 ---
 apiVersion: v1
@@ -25,8 +26,8 @@ spec:
     path: {{ .Values.sharedPvcStorage.hostPath }}
   {{- else }}
   nfs:
-    server: {{ required "A valid .Values.sharedPvcStorage.nfs.server is required" .Values.sharedPvcStorage.nfs.server }}
-    path: {{ required "A valid .Values.sharedPvcStorage.nfs.path is required" .Values.sharedPvcStorage.nfs.path }}
+    server: {{ required "A valid .Values.sharedPvcStorage.nfs.server is required" $nfs.server }}
+    path: {{ required "A valid .Values.sharedPvcStorage.nfs.path is required" $nfs.path }}
   {{- end }}
 {{- end }}
 ---
