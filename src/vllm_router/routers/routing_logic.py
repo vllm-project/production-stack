@@ -71,6 +71,13 @@ class RoutingLogic(str, enum.Enum):
 DEFAULT_LOADAWARE_BETA = 1.0
 
 
+def _controller_host(url: str) -> str:
+    """Extract the LMCache lookup host from a URL or a bare host:port."""
+    if not url.startswith("//") and "://" not in url:
+        url = "//" + url
+    return urlparse(url).hostname or ""
+
+
 def _loadaware_beta(override: Optional[float]) -> float:
     """Resolve the loadaware beta: explicit value > LOADAWARE_BETA env > default.
 
@@ -426,7 +433,7 @@ class KvawareRouter(RoutingInterface):
             ):
                 for endpoint in endpoints:
                     event_id = "QueryInst" + str(uuid.uuid4())
-                    query_ip = urlparse(endpoint.url).hostname or ""
+                    query_ip = _controller_host(endpoint.url)
                     query_message = QueryInstMsg(
                         ip=query_ip,
                         event_id=event_id,
@@ -662,8 +669,7 @@ class LoadAwareRouter(KvawareRouter):
 
         async def query_endpoint(endpoint: EndpointInfo) -> None:
             event_id = "QueryInst" + str(uuid.uuid4())
-            url = endpoint.url if "//" in endpoint.url else "//" + endpoint.url
-            query_ip = urlparse(url).hostname or ""
+            query_ip = _controller_host(endpoint.url)
             query_message = QueryInstMsg(ip=query_ip, event_id=event_id)
             endpoint_instance_id = await self.query_manager(query_message)
             logger.debug(

@@ -195,6 +195,8 @@ async def test_kvaware_ignores_cached_dead_holder(instance_map):
         "http://10.0.0.2:8000",
         "https://10.0.0.2",
         "http://10.0.0.2:8000/models:v1",
+        "10.0.0.2:8000",
+        "//10.0.0.2:8000",
     ],
 )
 async def test_kvaware_refreshes_unknown_dead_holder_and_uses_live_match(url_b):
