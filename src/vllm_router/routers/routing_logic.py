@@ -426,9 +426,7 @@ class KvawareRouter(RoutingInterface):
             ):
                 for endpoint in endpoints:
                     event_id = "QueryInst" + str(uuid.uuid4())
-                    query_ip = endpoint.url.split(f":{endpoint.url.split(':')[-1]}")[
-                        0
-                    ].split("//")[1]
+                    query_ip = urlparse(endpoint.url).hostname or ""
                     query_message = QueryInstMsg(
                         ip=query_ip,
                         event_id=event_id,
