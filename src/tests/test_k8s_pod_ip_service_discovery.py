@@ -1,17 +1,18 @@
-"""Unit tests for K8sPodIPServiceDiscovery._on_engine_update.
+"""Unit tests for Kubernetes pod IP discovery.
 
-These tests focus on the pure event-handling logic of the pod-IP based
-service discovery, in particular the MODIFIED branch that removes a stale
-("ghost") endpoint when a pod's podIP is cleared by a node-pressure
-eviction.
+These tests cover pod probes and event handling, including the MODIFIED
+branch that removes a stale ("ghost") endpoint when a pod's podIP is
+cleared by a node-pressure eviction.
 
 The real __init__ loads a kubeconfig and starts a watcher thread, so we
 construct the instance with __new__ and inject only the attributes that
-_on_engine_update touches.
+each test needs.
 """
 
 import threading
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 from vllm_router.service_discovery import EndpointInfo, K8sPodIPServiceDiscovery
 
@@ -29,6 +30,14 @@ def _make_discovery() -> K8sPodIPServiceDiscovery:
 
 def _register(d: K8sPodIPServiceDiscovery, name: str) -> None:
     d.available_engines[name] = MagicMock(spec=EndpointInfo)
+
+
+def test_missing_pod_ip_skips_model_probe():
+    d = _make_discovery()
+    d.health_check_timeout_seconds = 2
+    with patch("vllm_router.service_discovery.requests.get") as get:
+        assert d._get_model_names(None) == []
+        get.assert_not_called()
 
 
 def test_modified_with_none_ip_removes_registered_engine():
@@ -125,3 +134,35 @@ def test_modified_not_ready_with_ip_removes_registered():
     )
 
     assert "pod-c" not in d.available_engines
+
+
+@pytest.mark.parametrize(
+    "pod_ip, base_url",
+    [
+        ("172.16.0.5", "http://172.16.0.5:8000"),
+        ("2001:db8::5", "http://[2001:db8::5]:8000"),
+    ],
+)
+def test_pod_probes_and_discovered_endpoint_use_same_url(pod_ip, base_url):
+    d = _make_discovery()
+    d.event_loop_ready = threading.Event()
+    d.health_check_timeout_seconds = 2
+    d._check_engine_sleep_mode = MagicMock(return_value=True)
+
+    with patch("vllm_router.service_discovery.requests.get") as get:
+        get.return_value.json.return_value = {
+            "data": [{"id": "model"}],
+            "is_sleeping": True,
+        }
+        models = d._get_model_names(pod_ip)
+        d._on_engine_update("pod", pod_ip, "ADDED", True, models, "prefill")
+
+    assert [call.args[0] for call in get.call_args_list] == [
+        f"{base_url}/v1/models",
+        f"{base_url}/v1/models",
+        f"{base_url}/is_sleeping",
+    ]
+    (endpoint,) = d.get_endpoint_info()
+    assert endpoint.url == base_url
+    assert endpoint.model_info["model"].id == "model"
+    assert endpoint.sleep
