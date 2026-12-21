@@ -540,6 +540,11 @@ class K8sPodIPServiceDiscovery(ServiceDiscovery):
         """
         return pod.metadata.deletion_timestamp is not None
 
+    def _pod_url(self, pod_ip: str) -> str:
+        # Kubernetes reports bare IPs. IPv6 literals need brackets in a URL.
+        host = f"[{pod_ip}]" if ":" in pod_ip else pod_ip
+        return f"http://{host}:{self.port}"
+
     def _get_engine_sleep_status(self, pod_ip) -> Optional[bool]:
         """
         Get the engine sleeping status by querying the engine's
@@ -551,7 +556,7 @@ class K8sPodIPServiceDiscovery(ServiceDiscovery):
         Returns:
             the sleep status of the target engine
         """
-        url = f"http://{pod_ip}:{self.port}/is_sleeping"
+        url = f"{self._pod_url(pod_ip)}/is_sleeping"
         try:
             headers = None
             if VLLM_API_KEY := os.getenv("VLLM_API_KEY"):
@@ -637,7 +642,10 @@ class K8sPodIPServiceDiscovery(ServiceDiscovery):
         Returns:
             List of model names available on the serving engine, including both base models and adapters
         """
-        url = f"http://{pod_ip}:{self.port}/v1/models"
+        if not pod_ip:
+            # A MODIFIED event can clear the IP before readiness changes.
+            return []
+        url = f"{self._pod_url(pod_ip)}/v1/models"
         try:
             headers = None
             if VLLM_API_KEY := os.getenv("VLLM_API_KEY"):
@@ -671,7 +679,7 @@ class K8sPodIPServiceDiscovery(ServiceDiscovery):
         Returns:
             Dictionary mapping model IDs to their ModelInfo objects, including parent-child relationships
         """
-        url = f"http://{pod_ip}:{self.port}/v1/models"
+        url = f"{self._pod_url(pod_ip)}/v1/models"
         try:
             headers = None
             if VLLM_API_KEY := os.getenv("VLLM_API_KEY"):
@@ -779,7 +787,7 @@ class K8sPodIPServiceDiscovery(ServiceDiscovery):
 
         with self.available_engines_lock:
             self.available_engines[engine_name] = EndpointInfo(
-                url=f"http://{engine_ip}:{self.port}",
+                url=self._pod_url(engine_ip),
                 model_names=model_names,
                 added_timestamp=int(time.time()),
                 Id=str(uuid.uuid5(uuid.NAMESPACE_DNS, engine_name)),

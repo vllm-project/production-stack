@@ -17,6 +17,7 @@ import os
 import time
 import uuid
 from typing import Optional
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -874,9 +875,7 @@ async def route_orchestrated_disaggregated_request(
         kv_transfer_params = prefill_data.get("kv_transfer_params", {})
         if kv_transfer_params:
             # Set remote_host to prefill endpoint for KV cache retrieval
-            kv_transfer_params["remote_host"] = prefill_url.split("://")[1].split(":")[
-                0
-            ]
+            kv_transfer_params["remote_host"] = urlsplit(prefill_url).hostname
             decode_request["kv_transfer_params"] = kv_transfer_params
         else:
             logger.warning(
