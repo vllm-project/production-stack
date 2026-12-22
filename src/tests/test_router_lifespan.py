@@ -47,3 +47,38 @@ async def test_shutdown_drains_discovery_updates(monkeypatch, reloading):
     initial.close.assert_called_once_with()
     if reloading:
         replacement.close.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["scraper", "watcher", "discovery"])
+async def test_shutdown_continues_after_close_error(monkeypatch, caplog, failure):
+    app = FastAPI()
+    app.state.aiohttp_client_wrapper = Mock(stop=AsyncMock())
+    app.state.otel_enabled = False
+    registry = AsyncMock()
+    app.state.external_provider_registry = registry
+    components = {
+        name: Mock(spec=["close"]) for name in ("scraper", "watcher", "discovery")
+    }
+    components[failure].close.side_effect = RuntimeError(failure)
+    cleanup = Mock(side_effect=RuntimeError("later failure"))
+    monkeypatch.setattr(
+        router_app, "get_engine_stats_scraper", lambda: components["scraper"]
+    )
+    monkeypatch.setattr(
+        router_app, "get_dynamic_config_watcher", lambda: components["watcher"]
+    )
+    monkeypatch.setattr(
+        router_app, "get_service_discovery", lambda: components["discovery"]
+    )
+    monkeypatch.setattr(router_app, "cleanup_routing_logic", cleanup)
+
+    with pytest.raises(RuntimeError, match=failure):
+        async with router_app.lifespan(app):
+            pass
+
+    for component in components.values():
+        component.close.assert_called_once_with()
+    cleanup.assert_called_once_with()
+    registry.close.assert_awaited_once_with()
+    assert "later failure" in caplog.text

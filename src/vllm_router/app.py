@@ -13,7 +13,7 @@
 # limitations under the License.
 import asyncio
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 import sentry_sdk
 import uvicorn
@@ -125,37 +125,56 @@ async def lifespan(app: FastAPI):
         logger.info("Validating external provider models against live provider APIs")
         await app.state.external_provider_registry.validate_models()
 
-    yield
-    await app.state.aiohttp_client_wrapper.stop()
+    try:
+        yield
+    finally:
+        await _shutdown(app)
+
+
+async def _shutdown(app: FastAPI) -> None:
+    errors = []
+
+    @contextmanager
+    def closing(name: str):
+        logger.info("Closing %s", name)
+        try:
+            yield
+        except Exception as error:
+            logger.exception("Failed to close %s", name)
+            errors.append(error)
+
+    with closing("HTTP client"):
+        await app.state.aiohttp_client_wrapper.stop()
 
     # These close methods join threads. The pod watcher can be waiting for
     # initialize_client_sessions on this loop, so keep the loop running.
-    logger.info("Closing engine stats scraper")
-    await asyncio.to_thread(get_engine_stats_scraper().close)
+    with closing("engine stats scraper"):
+        await asyncio.to_thread(get_engine_stats_scraper().close)
 
     # An in-progress reload can close and replace service discovery. Wait
     # for it to finish before looking up the final instance to close.
-    dyn_cfg_watcher = get_dynamic_config_watcher()
-    if dyn_cfg_watcher is not None:
-        logger.info("Closing dynamic config watcher")
-        await asyncio.to_thread(dyn_cfg_watcher.close)
+    with closing("dynamic config watcher"):
+        dyn_cfg_watcher = get_dynamic_config_watcher()
+        if dyn_cfg_watcher is not None:
+            await asyncio.to_thread(dyn_cfg_watcher.close)
 
-    logger.info("Closing service discovery module")
-    await asyncio.to_thread(get_service_discovery().close)
+    with closing("service discovery module"):
+        await asyncio.to_thread(get_service_discovery().close)
 
-    # Close routing logic instances
-    logger.info("Closing routing logic instances")
-    cleanup_routing_logic()
+    with closing("routing logic instances"):
+        cleanup_routing_logic()
 
-    # Close external provider registry if initialized
     if getattr(app.state, "external_provider_registry", None) is not None:
-        logger.info("Closing external provider registry")
-        await app.state.external_provider_registry.close()
+        with closing("external provider registry"):
+            await app.state.external_provider_registry.close()
 
-    # Shutdown OpenTelemetry tracing if enabled
     if otel_available and app.state.otel_enabled:
-        logger.info("Shutting down OpenTelemetry tracing")
-        shutdown_tracing()
+        with closing("OpenTelemetry tracing"):
+            shutdown_tracing()
+
+    # Keep the original failure visible to the ASGI server after cleanup.
+    if errors:
+        raise errors[0]
 
 
 def initialize_all(app: FastAPI, args):
