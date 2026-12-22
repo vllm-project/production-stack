@@ -554,6 +554,16 @@ async def route_general_request(
             time.time()
         )
 
+    def model_unavailable():
+        end_span(span, status_code=503) if tracing_active else None
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": f"Model '{requested_model}' is temporarily unavailable. Please try again later."
+            },
+            headers={"X-Request-Id": request_id},
+        )
+
     # Track all valid incoming requests
     num_incoming_requests_total.labels(model=requested_model).inc()
 
@@ -567,17 +577,9 @@ async def route_general_request(
                 },
                 headers={"X-Request-Id": request_id},
             )
-        else:
-            # Model existed before but is now scaled to zero
-            end_span(span, status_code=503) if tracing_active else None
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": f"Model '{requested_model}' is temporarily unavailable. Please try again later."
-                },
-                headers={"X-Request-Id": request_id},
-            )
+        return model_unavailable()
 
+    router = request.app.state.router
     logger.debug(f"Routing request {request_id} for model: {requested_model}")
     if request_endpoint:
         server_url = endpoints[0].url
@@ -586,14 +588,14 @@ async def route_general_request(
         )
 
     elif isinstance(
-        request.app.state.router,
+        router,
         (KvawareRouter, PrefixAwareRouter, SessionRouter, PriorityRouter),
     ):
-        server_url = await request.app.state.router.route_request(
+        server_url = await router.route_request(
             endpoints, engine_stats, request_stats, request, request_json
         )
     else:
-        server_url = request.app.state.router.route_request(
+        server_url = router.route_request(
             endpoints, engine_stats, request_stats, request
         )
 
@@ -656,19 +658,6 @@ async def route_general_request(
                 server_url = await router.route_request(
                     remaining, engine_stats, request_stats, request, request_json
                 )
-                # KV and load-aware placement can wait on tokenization or the
-                # cache controller. A stale choice uses one reroute attempt
-                # without sending the request to a no-longer-serving pod.
-                if isinstance(router, KvawareRouter) and not any(
-                    ep.url == server_url and matches_request(ep)
-                    for ep in get_service_discovery().get_endpoint_info()
-                ):
-                    logger.info(
-                        "Skipping retry for %s on unavailable engine %s",
-                        request_id,
-                        server_url,
-                    )
-                    continue
             else:
                 server_url = router.route_request(
                     remaining, engine_stats, request_stats, request
@@ -679,6 +668,20 @@ async def route_general_request(
             )
             if span is not None:
                 span.set_attribute("vllm.backend_url", server_url)
+
+        # A pod can leave while tokenization or the KV lookup is pending,
+        # even before the first send. Count a stale choice against the budget.
+        if (
+            not request_endpoint
+            and isinstance(router, KvawareRouter)
+            and not any(
+                ep.url == server_url and matches_request(ep)
+                for ep in get_service_discovery().get_endpoint_info()
+            )
+        ):
+            logger.info("Skipping unavailable engine %s for %s", server_url, request_id)
+            server_url = None
+            continue
 
         media_type = "text/event-stream"
         try:
@@ -715,6 +718,9 @@ async def route_general_request(
     if last_error:
         end_span(span, error=last_error, status_code=500) if tracing_active else None
         raise last_error
+
+    if server_url is None:
+        return model_unavailable()
 
     # Wrap the generator to end parent span when streaming completes
     async def traced_stream():

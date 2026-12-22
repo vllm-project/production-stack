@@ -234,6 +234,52 @@ async def test_retry_uses_current_serving_endpoints(setup, pinned):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "budget, replacement, expected_status",
+    [(0, True, 503), (1, False, 503), (1, True, 200)],
+)
+async def test_kv_target_drains_during_first_lookup(
+    setup, budget, replacement, expected_status
+):
+    from vllm_router.services.request_service.request import (
+        get_service_discovery,
+        route_general_request,
+    )
+
+    req, _ = setup
+    req.headers["X-Request-Id"] = "drain"
+    router = KvawareRouter.__new__(KvawareRouter)
+    router.max_instance_failover_reroute_attempts = budget
+    req.app.state.router = router
+    discovery = get_service_discovery()
+    first, second = ENDPOINTS
+    discovery.get_endpoint_info.return_value = [first]
+    attempts = []
+
+    async def select(endpoints, *args):
+        # The first lookup completes after its endpoint has gone to sleep.
+        current = [EndpointInfo(first.url, sleep=True)]
+        if replacement:
+            current.append(second)
+        discovery.get_endpoint_info.return_value = current
+        return endpoints[0].url
+
+    async def send(request, body, server_url, *args, **kwargs):
+        attempts.append(server_url)
+        yield MOCK_HEADERS, 200
+        yield b"done"
+
+    router.route_request = select
+    with patch(
+        "vllm_router.services.request_service.request.process_request", side_effect=send
+    ):
+        resp = await route_general_request(req, "/v1/completions", MagicMock())
+    assert attempts == ([second.url] if expected_status == 200 else [])
+    assert resp.status_code == expected_status
+    assert resp.headers["X-Request-Id"] == "drain"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("budget", [1, 2])
 async def test_kv_retry_target_drains_during_lookup(setup, budget):
     from vllm_router.services.request_service.request import (
