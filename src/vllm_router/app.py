@@ -128,20 +128,20 @@ async def lifespan(app: FastAPI):
     yield
     await app.state.aiohttp_client_wrapper.stop()
 
-    # Close the threaded-components
+    # These close methods join threads. The pod watcher can be waiting for
+    # initialize_client_sessions on this loop, so keep the loop running.
     logger.info("Closing engine stats scraper")
-    engine_stats_scraper = get_engine_stats_scraper()
-    engine_stats_scraper.close()
+    await asyncio.to_thread(get_engine_stats_scraper().close)
 
-    logger.info("Closing service discovery module")
-    service_discovery = get_service_discovery()
-    service_discovery.close()
-
-    # Close the optional dynamic config watcher
+    # An in-progress reload can close and replace service discovery. Wait
+    # for it to finish before looking up the final instance to close.
     dyn_cfg_watcher = get_dynamic_config_watcher()
     if dyn_cfg_watcher is not None:
         logger.info("Closing dynamic config watcher")
-        dyn_cfg_watcher.close()
+        await asyncio.to_thread(dyn_cfg_watcher.close)
+
+    logger.info("Closing service discovery module")
+    await asyncio.to_thread(get_service_discovery().close)
 
     # Close routing logic instances
     logger.info("Closing routing logic instances")

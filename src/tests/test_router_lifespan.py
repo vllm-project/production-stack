@@ -1,0 +1,49 @@
+import asyncio
+import threading
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from fastapi import FastAPI
+
+import vllm_router.app as router_app
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reloading", [False, True])
+async def test_shutdown_drains_discovery_updates(monkeypatch, reloading):
+    app = FastAPI()
+    app.state.aiohttp_client_wrapper = Mock(stop=AsyncMock())
+    app.state.otel_enabled = False
+    loop = asyncio.get_running_loop()
+    initial = Mock(spec=["close"])
+    replacement = Mock(spec=["close"])
+    current = Mock(return_value=initial)
+
+    def close_with_pending_update():
+        # The pod watcher waits for initialize_client_sessions on this loop
+        # before it can exit. Bound the wait so a regression fails instead of hanging.
+        done = threading.Event()
+        loop.call_soon_threadsafe(done.set)
+        assert done.wait(timeout=2)
+
+    def finish_reload():
+        # reconfigure_service_discovery closes the old instance before
+        # publishing its replacement.
+        initial.close()
+        current.return_value = replacement
+
+    initial.close.side_effect = close_with_pending_update
+    watcher = Mock() if reloading else None
+    if watcher is not None:
+        watcher.close.side_effect = finish_reload
+    monkeypatch.setattr(router_app, "get_dynamic_config_watcher", lambda: watcher)
+    monkeypatch.setattr(router_app, "get_service_discovery", current)
+    monkeypatch.setattr(router_app, "get_engine_stats_scraper", Mock())
+    monkeypatch.setattr(router_app, "cleanup_routing_logic", Mock())
+
+    async with router_app.lifespan(app):
+        pass
+
+    initial.close.assert_called_once_with()
+    if reloading:
+        replacement.close.assert_called_once_with()
