@@ -540,27 +540,28 @@ async def route_general_request(
     if hasattr(service_discovery, "has_ever_seen_model"):
         model_ever_existed = service_discovery.has_ever_seen_model(requested_model)
 
-    if not request_endpoint:
-        endpoints = list(
-            filter(
-                lambda x: requested_model in x.model_names and not x.sleep,
-                endpoints,
-            )
+    def matches_request(ep):
+        return (
+            requested_model in ep.model_names
+            and not ep.sleep
+            and (not request_endpoint or ep.Id == request_endpoint)
         )
+
+    endpoints = [ep for ep in endpoints if matches_request(ep)]
+    if not request_endpoint:
         engine_stats = request.app.state.engine_stats_scraper.get_engine_stats()
         request_stats = request.app.state.request_stats_monitor.get_request_stats(
             time.time()
         )
-    else:
-        endpoints = list(
-            filter(
-                lambda x: (
-                    requested_model in x.model_names
-                    and x.Id == request_endpoint
-                    and not x.sleep
-                ),
-                endpoints,
-            )
+
+    def model_unavailable():
+        end_span(span, status_code=503) if tracing_active else None
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": f"Model '{requested_model}' is temporarily unavailable. Please try again later."
+            },
+            headers={"X-Request-Id": request_id},
         )
 
     # Track all valid incoming requests
@@ -576,17 +577,9 @@ async def route_general_request(
                 },
                 headers={"X-Request-Id": request_id},
             )
-        else:
-            # Model existed before but is now scaled to zero
-            end_span(span, status_code=503) if tracing_active else None
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": f"Model '{requested_model}' is temporarily unavailable. Please try again later."
-                },
-                headers={"X-Request-Id": request_id},
-            )
+        return model_unavailable()
 
+    router = request.app.state.router
     logger.debug(f"Routing request {request_id} for model: {requested_model}")
     if request_endpoint:
         server_url = endpoints[0].url
@@ -595,14 +588,14 @@ async def route_general_request(
         )
 
     elif isinstance(
-        request.app.state.router,
+        router,
         (KvawareRouter, PrefixAwareRouter, SessionRouter, PriorityRouter),
     ):
-        server_url = await request.app.state.router.route_request(
+        server_url = await router.route_request(
             endpoints, engine_stats, request_stats, request, request_json
         )
     else:
-        server_url = request.app.state.router.route_request(
+        server_url = router.route_request(
             endpoints, engine_stats, request_stats, request
         )
 
@@ -643,20 +636,30 @@ async def route_general_request(
 
     for attempt in range(max_attempts):
         if attempt > 0:
-            remaining = [ep for ep in endpoints if ep.url not in error_urls]
+            # Pods can drain or be replaced while we wait for backend headers.
+            remaining = [
+                ep
+                for ep in get_service_discovery().get_endpoint_info()
+                if ep.url not in error_urls and matches_request(ep)
+            ]
             if not remaining:
                 break
+            router = request.app.state.router
             if request_endpoint:
                 server_url = remaining[0].url
             elif isinstance(
-                request.app.state.router,
+                router,
                 (KvawareRouter, PrefixAwareRouter, SessionRouter, PriorityRouter),
             ):
-                server_url = await request.app.state.router.route_request(
+                # Other requests may have been dispatched or completed while
+                # the previous attempt was waiting for backend headers.
+                monitor = request.app.state.request_stats_monitor
+                request_stats = monitor.get_request_stats(time.time())
+                server_url = await router.route_request(
                     remaining, engine_stats, request_stats, request, request_json
                 )
             else:
-                server_url = request.app.state.router.route_request(
+                server_url = router.route_request(
                     remaining, engine_stats, request_stats, request
                 )
             logger.info(
@@ -665,6 +668,20 @@ async def route_general_request(
             )
             if span is not None:
                 span.set_attribute("vllm.backend_url", server_url)
+
+        # A pod can leave while tokenization or the KV lookup is pending,
+        # even before the first send. Count a stale choice against the budget.
+        if (
+            not request_endpoint
+            and isinstance(router, KvawareRouter)
+            and not any(
+                ep.url == server_url and matches_request(ep)
+                for ep in get_service_discovery().get_endpoint_info()
+            )
+        ):
+            logger.info("Skipping unavailable engine %s for %s", server_url, request_id)
+            server_url = None
+            continue
 
         media_type = "text/event-stream"
         try:
@@ -701,6 +718,9 @@ async def route_general_request(
     if last_error:
         end_span(span, error=last_error, status_code=500) if tracing_active else None
         raise last_error
+
+    if server_url is None:
+        return model_unavailable()
 
     # Wrap the generator to end parent span when streaming completes
     async def traced_stream():
