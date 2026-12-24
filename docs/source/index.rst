@@ -54,6 +54,7 @@ Documentation
    getting_started/prerequisite
    getting_started/quickstart
    getting_started/faq
+   Full tutorial catalog (GitHub) <https://github.com/vllm-project/production-stack/blob/main/tutorials/README.md>
 
 .. toctree::
    :maxdepth: 2

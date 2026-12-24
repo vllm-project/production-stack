@@ -31,6 +31,8 @@
 
 ## 分步实战教程
 
+更多进阶用例、云端部署和 Terraform 指南，请参阅[完整教程目录（英文）](tutorials/README.md)。
+
 0. 如何[*安装 Kubernetes 环境（kubectl、helm、minikube 等）*](https://github.com/vllm-project/production-stack/blob/main/tutorials/00-install-kubernetes-env.md)？
 1. 如何[*在主流云平台上部署 Production Stack（AWS、GCP、Lambda Labs、Azure）*](https://github.com/vllm-project/production-stack/tree/main/tutorials/cloud_deployments)？
 2. 如何[*搭建最小化 vLLM Production Stack*](https://github.com/vllm-project/production-stack/blob/main/tutorials/01-minimal-helm-installation.md)？
