@@ -35,7 +35,7 @@
                             "type": "string"
                         },
                         "tag": {
-                            "description": "Docker image tag for the cache server",
+                            "description": "Docker image tag for the cache server. Pin to v0.5.6 (LMCache 0.5.6): the chart runs /opt/venv/bin/lmcache_server and sets LMCACHE_REMOTE_URL=lm://... for engines. LMCache 0.5.7+ removed lmcache_server and the lm:// connector (LMCache#5785), so tags newer than v0.5.6 break the cache server and lm://.",
                             "type": "string"
                         }
                     }
