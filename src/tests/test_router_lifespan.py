@@ -52,6 +52,7 @@ async def test_shutdown_drains_discovery_updates(monkeypatch, reloading):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["scraper", "watcher", "discovery"])
 async def test_shutdown_continues_after_close_error(monkeypatch, caplog, failure):
+    monkeypatch.setattr(router_app.logger, "propagate", True)  # caplog on pytest 8
     app = FastAPI()
     app.state.aiohttp_client_wrapper = Mock(stop=AsyncMock())
     app.state.otel_enabled = False
