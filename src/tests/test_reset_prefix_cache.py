@@ -93,9 +93,7 @@ async def test_reset_prefix_cache_relays_real_response_body(request_body):
         response_status=200, response_json={"success": False}
     )
 
-    request = _build_request(
-        {"id": "X", "reset_external": "true"}, body=request_body
-    )
+    request = _build_request({"id": "X", "reset_external": "true"}, body=request_body)
 
     with (
         patch(
