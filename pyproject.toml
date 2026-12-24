@@ -77,5 +77,8 @@ test = [
 ]
 
 [tool.uv]
-# vllm/lmcache only ship Linux CUDA wheels; s390x has a protobuf conflict between them
-environments = ["sys_platform == 'linux' and platform_machine != 's390x'"]
+# vLLM and LMCache ship Linux CUDA wheels and have a protobuf conflict on s390x.
+# uv resolves across Python versions. The pinned torch has no Python 3.15 wheels.
+environments = [
+    "sys_platform == 'linux' and platform_machine != 's390x' and python_version < '3.15'",
+]
