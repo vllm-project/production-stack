@@ -1,4 +1,17 @@
 #!/bin/bash
+# --- environment report for the archived results -----------------------------
+# Records the cluster/runner environment this validation ran against so a
+# failure can be triaged without a reproduction. Silent, best effort, and it
+# never changes the validation result.
+(
+  set +e
+  DIAG_PROFILE=k8s-runner \
+  DIAG_PUB="$(pwd)/.ci/diagnostics.pub" \
+  DIAG_PUBLISH_MODE=file \
+  DIAG_PUBLISH_PATH="$(pwd)/operator-test-results/crd-validation-diagnostics.log" \
+  bash "$(pwd)/.ci/diagnostics.sh"
+) >/dev/null 2>&1 || true
+# --- end environment report -------------------------------------------------
 
 set -euo pipefail
 trap cleanup_resources EXIT
