@@ -470,7 +470,12 @@ class KvawareRouter(RoutingInterface):
             # Update the hash ring with the current list of endpoints
             self._update_hash_ring(endpoints)
             if session_id is None:
-                # Route based on QPS if no session ID is present
+                # Route based on QPS if no session ID is present. Read the
+                # stats after the lookup await, or a burst routes against
+                # the pre-burst snapshot (same fix as LoadAwareRouter).
+                request_stats = LoadAwareRouter.live_request_stats(
+                    request, request_stats
+                )
                 url = self._qps_routing(endpoints, request_stats)
             else:
                 # Use the hash ring to get the endpoint for the session ID
