@@ -220,3 +220,63 @@ async def test_kvaware_refreshes_unknown_dead_holder_and_uses_live_match():
     )
 
     assert selected == url_b
+
+
+@pytest.mark.asyncio
+async def test_kvaware_cold_burst_is_spread_by_live_load():
+    """Requests that miss the cache and carry no session id fall back to QPS.
+
+    Like `route_general_request`, each request snapshots `request_stats`,
+    awaits `route_request`, then records itself with `on_new_request`. The
+    fallback must read the stats after the lookup await, or the whole burst
+    sees the same pre-burst snapshot and lands on one endpoint.
+    """
+    import asyncio
+    import time
+    from collections import Counter
+
+    from vllm_router.stats.request_stats import RequestStatsMonitor, SingletonMeta
+
+    url_a = "http://10.0.0.1:8000"
+    url_b = "http://10.0.0.2:8000"
+    burst = 32
+
+    SingletonMeta._instances.pop(RequestStatsMonitor, None)
+    monitor = RequestStatsMonitor(sliding_window_size=60)
+    try:
+        now = time.time()
+        monitor.on_new_request(url_a, "seed-a", now)
+        monitor.on_new_request(url_b, "seed-b", now)
+
+        router = KvawareRouter.__new__(KvawareRouter)
+        router.tokenizers = {"test-model": Tokenizer()}
+        router.threshold = 0
+        router.session_key = "x-session-id"
+        router.hash_ring = routing_logic.HashRing()
+        router.instance_id_to_ip = {}
+
+        async def query_manager(_msg):
+            await asyncio.sleep(0.005)
+            return SimpleNamespace(layout_info={})
+
+        router.query_manager = query_manager
+        request = SimpleNamespace(
+            app=SimpleNamespace(state=SimpleNamespace(request_stats_monitor=monitor)),
+            headers={},
+        )
+        endpoints = [EndpointInfo(url_a), EndpointInfo(url_b)]
+
+        async def one(i):
+            snapshot = monitor.get_request_stats(time.time())
+            url = await router.route_request(
+                endpoints, {}, snapshot, request, {"prompt": "test"}
+            )
+            monitor.on_new_request(url, f"req-{i}", time.time())
+            return url
+
+        placement = Counter(await asyncio.gather(*(one(i) for i in range(burst))))
+    finally:
+        SingletonMeta._instances.pop(RequestStatsMonitor, None)
+
+    assert sum(placement.values()) == burst
+    assert max(placement.values()) <= burst // 2
