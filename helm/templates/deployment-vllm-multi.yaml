@@ -157,10 +157,12 @@ spec:
           - "--no-enable-chunked-prefill"
           {{-     end }}
           {{-   end }}
-          {{-   if .enablePrefixCaching }}
+          {{-   if hasKey . "enablePrefixCaching" }}
+          {{-     if .enablePrefixCaching }}
           - "--enable-prefix-caching"
-          {{-   else }}
+          {{-     else }}
           - "--no-enable-prefix-caching"
+          {{-     end }}
           {{-   end }}
           {{-   if hasKey . "maxModelLen" }}
           - "--max-model-len"
