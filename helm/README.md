@@ -142,7 +142,7 @@ This table documents all available configuration values for the Production Stack
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `servingEngineSpec.modelSpec[].vllmConfig.v0` | integer | - | Specify to 1 to use vLLM v0, otherwise vLLM v1 |
-| `servingEngineSpec.modelSpec[].vllmConfig.enablePrefixCaching` | boolean | `false` | Enable prefix caching |
+| `servingEngineSpec.modelSpec[].vllmConfig.enablePrefixCaching` | boolean | | Enable or disable prefix caching. When it is not set, the default of vLLM applies |
 | `servingEngineSpec.modelSpec[].vllmConfig.enableChunkedPrefill` | boolean | `false` | Enable chunked prefill |
 | `servingEngineSpec.modelSpec[].vllmConfig.maxModelLen` | integer | `4096` | The maximum model length, e.g., 16384 |
 | `servingEngineSpec.modelSpec[].vllmConfig.dtype` | string | `"fp16"` | The data type, e.g., "bfloat16" |

@@ -450,3 +450,52 @@ tests:
       notContains:
         path: spec.template.spec.containers[0].command
         content: "serve"
+
+  - it: should leave prefix caching to vLLM when enablePrefixCaching is not set
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          replicaCount: 1
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 1
+          vllmConfig:
+            maxModelLen: 1024
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].command
+          content: "--max-model-len"
+      - notContains:
+          path: spec.template.spec.containers[0].command
+          content: "--enable-prefix-caching"
+      - notContains:
+          path: spec.template.spec.containers[0].command
+          content: "--no-enable-prefix-caching"
+
+  - it: should disable prefix caching when enablePrefixCaching is false
+    set:
+      servingEngineSpec:
+        enableEngine: true
+        modelSpec:
+        - name: "test-model"
+          repository: "vllm/vllm-openai"
+          tag: "latest"
+          modelURL: "facebook/opt-125m"
+          replicaCount: 1
+          requestCPU: 1
+          requestMemory: "1Gi"
+          requestGPU: 1
+          vllmConfig:
+            enablePrefixCaching: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].command
+          content: "--no-enable-prefix-caching"
+      - notContains:
+          path: spec.template.spec.containers[0].command
+          content: "--enable-prefix-caching"
