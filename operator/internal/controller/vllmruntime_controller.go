@@ -458,16 +458,20 @@ func (r *VLLMRuntimeReconciler) deploymentForVLLMRuntime(
 		args = append(args, "--tool-call-parser", vllmRuntime.Spec.Model.ToolCallParser)
 	}
 
-	if vllmRuntime.Spec.VLLMConfig.EnableChunkedPrefill {
-		args = append(args, "--enable-chunked-prefill")
-	} else {
-		args = append(args, "--no-enable-chunked-prefill")
+	if enabled := vllmRuntime.Spec.VLLMConfig.EnableChunkedPrefill; enabled != nil {
+		if *enabled {
+			args = append(args, "--enable-chunked-prefill")
+		} else {
+			args = append(args, "--no-enable-chunked-prefill")
+		}
 	}
 
-	if vllmRuntime.Spec.VLLMConfig.EnablePrefixCaching {
-		args = append(args, "--enable-prefix-caching")
-	} else {
-		args = append(args, "--no-enable-prefix-caching")
+	if enabled := vllmRuntime.Spec.VLLMConfig.EnablePrefixCaching; enabled != nil {
+		if *enabled {
+			args = append(args, "--enable-prefix-caching")
+		} else {
+			args = append(args, "--no-enable-prefix-caching")
+		}
 	}
 
 	if vllmRuntime.Spec.Model.MaxModelLen > 0 {

@@ -178,11 +178,11 @@ type VLLMRuntimeSpec struct {
 
 // VLLMConfig defines the vLLM server configuration
 type VLLMConfig struct {
-	// Enable chunked prefill
-	EnableChunkedPrefill bool `json:"enableChunkedPrefill,omitempty"`
+	// Enable or disable chunked prefill. When it is not set, the default of vLLM applies
+	EnableChunkedPrefill *bool `json:"enableChunkedPrefill,omitempty"`
 
-	// Enable prefix caching
-	EnablePrefixCaching bool `json:"enablePrefixCaching,omitempty"`
+	// Enable or disable prefix caching. When it is not set, the default of vLLM applies
+	EnablePrefixCaching *bool `json:"enablePrefixCaching,omitempty"`
 
 	// Tensor parallel size
 	TensorParallelSize int32 `json:"tensorParallelSize,omitempty"`
