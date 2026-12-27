@@ -510,10 +510,12 @@ spec:
                 description: vLLM server configuration
                 properties:
                   enableChunkedPrefill:
-                    description: Enable chunked prefill
+                    description: Enable or disable chunked prefill. When it is not
+                      set, the default of vLLM applies
                     type: boolean
                   enablePrefixCaching:
-                    description: Enable prefix caching
+                    description: Enable or disable prefix caching. When it is not
+                      set, the default of vLLM applies
                     type: boolean
                   env:
                     description: Environment variables
