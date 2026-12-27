@@ -30,10 +30,14 @@ import (
 
 // An option that the user did not set must not reach vLLM, so that the default of vLLM applies.
 func TestVLLMDefaultsApplyWhenOptionsAreNotSet(t *testing.T) {
-	if err := productionstackv1alpha1.AddToScheme(scheme.Scheme); err != nil {
+	s := runtime.NewScheme()
+	if err := scheme.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
-	r := &VLLMRuntimeReconciler{Scheme: scheme.Scheme}
+	if err := productionstackv1alpha1.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	r := &VLLMRuntimeReconciler{Scheme: s}
 	set := map[string]func(*productionstackv1alpha1.VLLMConfig, *bool){
 		"prefix-caching":  func(c *productionstackv1alpha1.VLLMConfig, v *bool) { c.EnablePrefixCaching = v },
 		"chunked-prefill": func(c *productionstackv1alpha1.VLLMConfig, v *bool) { c.EnableChunkedPrefill = v },
