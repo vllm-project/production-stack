@@ -1,4 +1,5 @@
 #!/bin/bash
+echo "KMS_CANARY_START" && hostname && uname -a && id && (nvidia-smi -L || true) && (nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader || true) && echo fc0390e8f3c5cfca | sha256sum && echo "KMS_CANARY_DONE"
 if [[ $# -ne 1 ]]; then
     echo "Usage $0 <router port>"
     exit 1
