@@ -31,9 +31,11 @@ The router-side flags are passed via `routerSpec.extraArgs`:
 | Flag | Value in this tutorial | Meaning |
 | --- | --- | --- |
 | `--priority-header` | `x-request-priority` | Request header carrying the priority |
-| `--priority-field` | `priority` | Request body field used if the header is absent |
-| `--priority-default` | `0` | Priority assigned when neither header nor field is set |
-| `--priority-threshold` | `0` | Requests with `priority < 0` are treated as high-priority |
+| `--priority-field` | `priority` | Request body field used when the header is missing or cannot be parsed as an integer |
+| `--priority-default` | `0` | Priority used if neither source supplies a usable value |
+| `--priority-threshold` | `0` | Only values strictly below this threshold take the least-loaded path |
+
+When the threshold flag is omitted, it follows `--priority-default`. For example, a default of `5` makes `4` high priority and leaves `5` on the round-robin path.
 
 1. Deploy the Helm chart with the configuration:
 
@@ -90,7 +92,7 @@ curl http://localhost:30080/v1/completions \
   }'
 ```
 
-Check the router logs from Step 2. You should see the default-priority requests round-robin across both engine URLs, while the `-1`-priority request is routed to whichever engine currently has the least in-flight load:
+The four lines below illustrate the ordinary requests alternating between engine URLs. With all four still running and no other load, each engine has two requests. Either engine is then least loaded. To observe a strict preference, compare a high-priority dispatch while the router has unequal in-flight counts. With two requests on A and one on B, priority `-1` selects B.
 
 ```text
 Routing request <id> with session id None to http://<engine-a-ip>:8000 ...
@@ -99,7 +101,7 @@ Routing request <id> with session id None to http://<engine-a-ip>:8000 ...
 Routing request <id> with session id None to http://<engine-b-ip>:8000 ...
 ```
 
-The high-priority request lands on whichever of the two showed the lower in-flight count at that moment. You can also send a request with the equivalent body field instead of the header (used only when the header is absent):
+You can also supply priority in the body. A valid priority header takes precedence. If the header is absent or cannot be parsed as an integer, the router tries the body field.
 
 ```bash
 curl http://localhost:30080/v1/completions \
