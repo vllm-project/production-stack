@@ -146,12 +146,15 @@ type AutoscalingConfig struct {
 	PollingInterval *int32 `json:"pollingInterval,omitempty"`
 
 	// ScaleUpPolicy defines the scaling behavior when scaling up
+	// +kubebuilder:default={}
 	ScaleUpPolicy ScaleUpPolicy `json:"scaleUpPolicy,omitempty"`
 
 	// ScaleDownPolicy defines the scaling behavior when scaling down
+	// +kubebuilder:default={}
 	ScaleDownPolicy ScaleDownPolicy `json:"scaleDownPolicy,omitempty"`
 
 	// Triggers defines the metric thresholds for autoscaling
+	// +kubebuilder:default={}
 	Triggers TriggerConfig `json:"triggers,omitempty"`
 }
 

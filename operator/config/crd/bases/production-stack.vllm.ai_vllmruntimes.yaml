@@ -66,6 +66,7 @@ spec:
                     format: int32
                     type: integer
                   scaleDownPolicy:
+                    default: {}
                     description: ScaleDownPolicy defines the scaling behavior when
                       scaling down
                     properties:
@@ -97,6 +98,7 @@ spec:
                         type: integer
                     type: object
                   scaleUpPolicy:
+                    default: {}
                     description: ScaleUpPolicy defines the scaling behavior when scaling
                       up
                     properties:
@@ -121,6 +123,7 @@ spec:
                         type: integer
                     type: object
                   triggers:
+                    default: {}
                     description: Triggers defines the metric thresholds for autoscaling
                     properties:
                       generationTokensThreshold:

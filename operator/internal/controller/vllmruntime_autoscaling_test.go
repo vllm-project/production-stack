@@ -17,14 +17,24 @@ limitations under the License.
 package controller
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"os"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	productionstackv1alpha1 "production-stack/api/v1alpha1"
@@ -181,6 +191,50 @@ var _ = Describe("VLLMRuntime Autoscaling", func() {
 			Expect(*cfg.ScaleDownPolicy.PeriodSeconds).To(Equal(int32(60)))
 			Expect(cfg.ScaleDownPolicy.ScaleToZeroDelaySeconds).NotTo(BeNil())
 			Expect(*cfg.ScaleDownPolicy.ScaleToZeroDelaySeconds).To(Equal(int32(1800)))
+		})
+
+		// The Go client sends empty structs for the optional blocks, kubectl leaves them out.
+		// Only raw YAML shows whether the defaults apply when a block is missing.
+		It("should build a ScaledObject for every shipped sample", func() {
+			samples, err := os.ReadFile(filepath.Join("..", "..", "config", "samples",
+				"production-stack_v1alpha1_vllmruntime_autoscaling.yaml"))
+			Expect(err).NotTo(HaveOccurred())
+
+			// KEDA is not installed here, so catch the ScaledObject instead of sending it.
+			var applied *unstructured.Unstructured
+			reconciler := &VLLMRuntimeReconciler{
+				Scheme: scheme.Scheme,
+				Client: fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+					Patch: func(_ context.Context, _ client.WithWatch, obj client.Object, _ client.Patch, _ ...client.PatchOption) error {
+						applied = obj.(*unstructured.Unstructured)
+						return nil
+					},
+				}).Build(),
+			}
+
+			count := 0
+			decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(samples), 4096)
+			for {
+				sample := &unstructured.Unstructured{}
+				err := decoder.Decode(sample)
+				if err == io.EOF {
+					break
+				}
+				Expect(err).NotTo(HaveOccurred())
+				count++
+				By(sample.GetName())
+				sample.SetNamespace("default")
+				Expect(k8sClient.Create(ctx, sample)).To(Succeed())
+				DeferCleanup(func() { Expect(k8sClient.Delete(ctx, sample)).To(Succeed()) })
+
+				stored := &productionstackv1alpha1.VLLMRuntime{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(sample), stored)).To(Succeed())
+				Expect(stored.Spec.AutoscalingConfig.Triggers.PrometheusAddress).NotTo(BeEmpty())
+				applied = nil
+				Expect(reconciler.reconcileScaledObject(ctx, stored)).To(Succeed())
+				Expect(applied).NotTo(BeNil())
+			}
+			Expect(count).To(Equal(3))
 		})
 
 		It("should allow overriding defaults", func() {
