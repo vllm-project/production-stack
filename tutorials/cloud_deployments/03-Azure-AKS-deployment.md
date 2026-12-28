@@ -118,6 +118,131 @@ kubectl apply -f "${SCRIPT_DIR}/nvidia-device-plugin-ds.yaml"
 
 This command deploys the NVIDIA device plugin to the AKS cluster. The NVIDIA device plugin allows Kubernetes to access the GPUs on the nodes.
 
+### Step 2.3: (Recommended) Configure Azure Files Premium SSD v2 (NFS 4.1) for Shared Model Storage
+
+To avoid re-downloading large model weights on every GPU pod startup or scale-out event, store model weights once on an **Azure Files SSD Provisioned v2 (`PremiumV2_LRS`, NFS 4.1)** share and mount it as a `ReadWriteMany` (RWX) PVC across all vLLM replicas. AKS includes the `file.csi.azure.com` CSI driver by default.
+
+```mermaid
+flowchart TD
+    accTitle: Shared model storage for two vLLM replicas on AKS
+    accDescr: A CPU Job downloads the model once to Azure Files. Two GPU replicas mount the same NFS share read-only and load the weights into their own GPU memory.
+    hub["Hugging Face Hub"] -->|Download once| job["AKS Job: download-qwen25-32b"]
+    job -->|Write to /models| share[("Azure Files SSD · NFS 4.1<br/>RWX PVC: vllm-model-store")]
+    share -->|Read-only /models| a["vLLM replica 1 · 1 GPU"]
+    share -->|Read-only /models| b["vLLM replica 2 · 1 GPU"]
+```
+
+Only the download Job needs write access. Each replica loads `/models/Qwen2.5-32B-Instruct` into its own GPU memory without staging a separate copy on local disk.
+
+#### 1. Create an NFS 4.1 StorageClass (Provisioned v2)
+
+Save the following as `azurefiles-nfs-sc.yaml` and apply it:
+
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: azurefiles-ai-nfs-v2
+provisioner: file.csi.azure.com
+parameters:
+  skuName: PremiumV2_LRS
+  protocol: nfs
+  provisionedBandwidth: "5120"   # Independent throughput in MiB/s (up to 10,340 MiB/s)
+  provisionedIops: "20000"       # Independent IOPS (up to 102,400 IOPS)
+reclaimPolicy: Retain
+volumeBindingMode: Immediate
+allowVolumeExpansion: true
+mountOptions:
+  - nconnect=8
+  - noatime
+  - rsize=1048576
+  - wsize=1048576
+```
+
+```bash
+kubectl apply -f azurefiles-nfs-sc.yaml
+```
+
+> **Sizing tip:** Provisioned v2 (`PremiumV2_LRS` / `PremiumV2_ZRS`) lets you scale read throughput independently of capacity, up to **5× the recommended throughput** for your provisioned size (for example, a **4 TiB** share supports up to **2,548 MiB/s**, and a **10 TiB** share supports up to **5,625 MiB/s**). If using legacy Provisioned v1 (`Premium_LRS`), throughput scales directly with capacity (start at **10 TiB** for **1,125 MiB/s** and **13,240 IOPS**).
+
+#### 2. Create a Shared RWX PVC and Pre-Populate the Model Once
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vllm-model-store
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: azurefiles-ai-nfs-v2
+  resources:
+    requests:
+      storage: 10Ti
+```
+
+Run a one-time CPU `Job` on the system node pool to download the model weights into `/models`:
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: download-qwen25-32b
+spec:
+  template:
+    spec:
+      nodeSelector:
+        kubernetes.azure.com/mode: system
+      restartPolicy: Never
+      containers:
+        - name: hf-downloader
+          image: python:3.11-slim
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              pip install -q huggingface_hub
+              python -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen2.5-32B-Instruct', local_dir='/models/Qwen2.5-32B-Instruct', max_workers=16)"
+          volumeMounts:
+            - name: model-store
+              mountPath: /models
+      volumes:
+        - name: model-store
+          persistentVolumeClaim:
+            claimName: vllm-model-store
+```
+
+#### 3. Reference the Shared PVC in Your Helm Values
+
+Wait for the download Job to complete before deploying the replicas. Mount `vllm-model-store` read-only at `/models` and set `modelURL` to the directory the Job populated. vLLM automatically detects `NFS4` and enables multi-threaded safetensors prefetching when weights fit in host RAM:
+
+```yaml
+servingEngineSpec:
+  modelSpec:
+    - name: "qwen25-32b"
+      repository: "vllm/vllm-openai"
+      tag: "latest"
+      modelURL: "/models/Qwen2.5-32B-Instruct"
+      replicaCount: 2
+      requestCPU: 8
+      requestMemory: "96Gi"
+      requestGPU: 1
+      vllmConfig:
+        extraArgs:
+          - "--served-model-name"
+          - "Qwen/Qwen2.5-32B-Instruct"
+          - "--safetensors-prefetch-num-threads"
+          - "16"
+      extraVolumes:
+        - name: shared-model-store
+          persistentVolumeClaim:
+            claimName: vllm-model-store
+      extraVolumeMounts:
+        - name: shared-model-store
+          mountPath: /models
+          readOnly: true
+```
+
 ### Step 3: Deploy the Application Using Helm
 
 After the cluster is created, the next step is to deploy the vLLM application using Helm. The following commands enable the vllm-stack Helm repository.
