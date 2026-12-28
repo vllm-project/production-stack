@@ -24,10 +24,10 @@ The router can be configured using command-line arguments. Below are the availab
 
 ### Service Discovery Options
 
-- `--service-discovery`: The service discovery type. Options are `static` or `k8s`. This option is required.
+- `--service-discovery`: Choose `static`, `k8s`, or `external-only`. When `--external-providers-config` is set and discovery is omitted, the router selects `external-only`.
 - `--static-backends`: The URLs of static serving engines, separated by commas (e.g., `http://localhost:8000,http://localhost:8001`).
 - `--static-models`: The models running in the static serving engines, separated by commas (e.g., `model1,model2`).
-- `--static-aliases`: The aliases of the models running in the static serving engines, separated by commas and associated using colons (e.g., `model_alias1:model,mode_alias2:model`).
+- `--static-aliases`: Comma-separated `alias:model` pairs such as `model_alias1:model,model_alias2:model`.
 - `--static-backend-health-checks`: Enable this flag to make vllm-router check periodically if the models work by sending dummy requests to their endpoints.
 - `--k8s-port`: The port of vLLM processes when using K8s service discovery. Default is `8000`.
 - `--k8s-namespace`: The namespace of vLLM pods when using K8s service discovery. Default is `default`.
@@ -35,7 +35,7 @@ The router can be configured using command-line arguments. Below are the availab
 
 ### Routing Logic Options
 
-- `--routing-logic`: The routing logic to use. Options are `roundrobin` or `session`. This option is required.
+- `--routing-logic`: Choose `roundrobin`, `session`, `kvaware`, `loadaware`, `prefixaware`, `disaggregated_prefill`, `disaggregated_prefill_orchestrated`, or `priority`. A routing policy is required.
 - `--session-key`: The key (in the header) to identify a session.
 
 ### Monitoring Options
@@ -89,7 +89,7 @@ vllm-router --port 8000 \
     --static-backends "http://localhost:9001,http://localhost:9002,http://localhost:9003" \
     --static-models "facebook/opt-125m,meta-llama/Llama-3.1-8B-Instruct,facebook/opt-125m" \
     --static-aliases "gpt4:meta-llama/Llama-3.1-8B-Instruct" \
-    --static-model-types "chat,chat,chat" \
+    --static-model-types "completion,chat,completion" \
     --static-backend-health-checks \
     --engine-stats-interval 10 \
     --log-stats \
@@ -98,15 +98,12 @@ vllm-router --port 8000 \
 
 ## Backend health checks
 
-By enabling the `--static-backend-health-checks` flag, **vllm-router** will send a simple request to
-your LLM nodes every minute to verify that they still work.
+By default, enabling `--static-backend-health-checks` sends a request to each backend every 60 seconds. Adjust the interval with `--static-backend-health-check-interval`.
 If a node is down, it will output a warning and exclude the node from being routed to.
 
-If you enable this flag, its also required that you specify `--static-model-types` as we have to use
-different endpoints for each model type.
+Set `--static-model-types` so the router can choose the endpoint for each model type.
 
-> Enabling this flag will put some load on your backend every minute as real requests are send to the nodes
-> to test their functionality.
+> These checks send real requests and add load to each backend.
 
 ## Dynamic Router Config
 
@@ -126,7 +123,7 @@ Currently, the dynamic config supports the following fields:
 - `callbacks`: The path to the callback instance extending CustomCallbackHandler.
 - (When using `static` service discovery) `static_backends`: The URLs of static serving engines, separated by commas (e.g., `http://localhost:9001,http://localhost:9002,http://localhost:9003`).
 - (When using `static` service discovery) `static_models`: The models running in the static serving engines, separated by commas (e.g., `model1,model2`).
-- (When using `static` service discovery) `static_aliases`: The aliases of the models running in the static serving engines, separated by commas and associated using colons (e.g., `model_alias1:model,mode_alias2:model`).
+- For `static` discovery, `static_aliases` accepts a mapping in YAML or comma-separated pairs in JSON (for example, `model_alias1:model,model_alias2:model`).
 - (When using `static` service discovery and if you enable the `--static-backend-health-checks` flag) `static_model_types`: The model types running in the static serving engines, separated by commas (e.g., `chat,chat`).
 - (When using `k8s` service discovery) `k8s_port`: The port of vLLM processes when using K8s service discovery. Default is `8000`.
 - (When using `k8s` service discovery) `k8s_namespace`: The namespace of vLLM pods when using K8s service discovery. Default is `default`.
@@ -164,7 +161,7 @@ Here is an example of a dynamic JSON config file:
     "static_backends": "http://localhost:9001,http://localhost:9002,http://localhost:9003",
     "static_models": "facebook/opt-125m,meta-llama/Llama-3.1-8B-Instruct,facebook/opt-125m",
     "static_model_types": "completion,chat,completion",
-    "static_aliases": "my-alias:meta-llama/Llama-3.1-8B-Instruct,my-other-alias:meta-llama/Llama-3.1-8B-Instruct"
+    "static_aliases": "my-alias:facebook/opt-125m,my-other-alias:meta-llama/Llama-3.1-8B-Instruct"
 }
 ```
 

@@ -33,7 +33,8 @@ For each request, the router scores every endpoint:
 
 .. code-block:: text
 
-   score(i) = matched_tokens(i) / prompt_tokens - beta * relative_load(i)
+   score(i) = min(matched_tokens(i), prompt_tokens) / max(prompt_tokens, 1)
+              - beta * relative_load(i)
 
    relative_load(i) = (load(i) - mean_load) / max(1, mean_load)
 
@@ -42,7 +43,7 @@ and routes the request to the endpoint with the highest score. ``matched_tokens`
 Design notes:
 
 1. **The cache benefit is normalized** to the fraction of the prompt already cached (0 to 1) rather than a raw token count, so one ``beta`` means the same policy for a 500-token and a 4000-token prompt.
-2. **Load is normalized against the fleet's own mean.** An absolute in-flight count has no bounded scale — it depends on request rate, prompt length, and GPU — so the same ``beta`` would be a different policy on every deployment. A relative load of 0.0 means "average", +1.0 means "twice the fleet average". The denominator is clamped at 1 so an essentially idle fleet reports no imbalance to act on.
+2. **Load is normalized against the fleet mean.** At a mean of at least one, a relative load of +1.0 means twice the average. Below one, the denominator stays at one. For example, loads of 1 and 0 give relative loads of +0.5 and -0.5.
 3. **Every endpoint is scored**, not only the cache holders. An endpoint with nothing cached scores benefit 0 — that is what makes "cold but idle beats warm but loaded" expressible at all.
 4. ``kv_aware_threshold`` **is not applied.** KV cache aware routing needs that band because it cannot weigh a small match against anything; the argmax can — a small match simply loses to load.
 
@@ -102,7 +103,7 @@ Then, send another request with the same prompt prefix:
        "max_tokens": 100
      }'
 
-On an idle fleet, the second request is routed to the same instance as the first — the cache-hit benefit dominates and load aware routing behaves like KV cache aware routing. The difference appears under load: if you send many concurrent requests sharing the same prefix (for example with a load generator), you will see requests spill over to the other instance once the cache holder's load rises far enough above the fleet average to outweigh the cache benefit. The router logs each decision:
+Check the debug scores for a positive ``matched`` count on the first request's endpoint. A short shared prefix may produce no reported match. In that case, try a longer shared prefix and allow the controller to receive the cache update. With equal load, a unique positive match wins over misses. Under concurrent traffic, an idle endpoint can win once the load difference outweighs that match. Look for this placement log:
 
 .. code-block:: text
 
@@ -122,7 +123,7 @@ To clean up the deployment:
 Tuning beta
 -----------
 
-``beta`` is the single tunable: the exchange rate between cache benefit and load. ``beta = 1.0`` (the default) reads as "an endpoint sitting 100% above fleet-average load is docked one full cache hit's worth of preference". Because both score terms are dimensionless, the default is portable across hardware, models, and fleet sizes.
+``beta`` sets the cost of relative load. With the default ``beta = 1.0``, a difference of one unit in relative load offsets a full unit of cache benefit. With two endpoints at loads 1 and 0, a full hit on the busy endpoint ties a miss on the idle one.
 
 - **Lower beta** (e.g. ``0.25``) favors cache hits: requests stick to cache holders longer before spilling over. Useful when prefills are expensive (long shared prefixes) and some queueing is acceptable.
 - **Higher beta** (e.g. ``2.0``) favors load balancing: requests spill to idle instances sooner, at the cost of more cache misses.
@@ -140,7 +141,7 @@ Tuning beta
           - "--loadaware-beta"
           - "0.5"
 
-2. The ``LOADAWARE_BETA`` environment variable on the router, which lets you adjust the weight on a running deployment without changing the router's command line. The explicit flag takes precedence over the environment variable.
+2. Set ``LOADAWARE_BETA`` in the router environment before startup. The router reads the value during initialization. Roll out new router processes to pick up a change. An explicit flag takes precedence.
 
 Conclusion
 ----------
