@@ -125,17 +125,14 @@ To avoid re-downloading large model weights on every GPU pod startup or scale-ou
 ```mermaid
 flowchart TD
     accTitle: Shared model storage for two vLLM replicas on AKS
-    accDescr: A download Job writes the model once to Azure Files. Both replicas read the same weights and can optionally share a writable compile cache on the same NFS share.
+    accDescr: A CPU Job downloads the model once to Azure Files. Two GPU replicas mount the same NFS share read-only and load the weights into their own GPU memory.
     hub["Hugging Face Hub"] -->|Download once| job["AKS Job: download-qwen25-32b"]
     job -->|Write to /models| share[("Azure Files SSD · NFS 4.1<br/>RWX PVC: vllm-model-store")]
     share -->|Read-only /models| a["vLLM replica 1 · 1 GPU"]
     share -->|Read-only /models| b["vLLM replica 2 · 1 GPU"]
-    share -.- cache["Optional writable subPath<br/>vllm-compile-cache"]
-    cache -.- a
-    cache -.- b
 ```
 
-Both replicas load `/models/Qwen2.5-32B-Instruct` from the same share. The dashed lines show the optional read-write mount at `/cache/vllm`. Only that mount needs write access in the serving pods.
+Only the download Job needs write access. Each replica loads `/models/Qwen2.5-32B-Instruct` into its own GPU memory without staging a separate copy on local disk.
 
 #### 1. Create an NFS 4.1 StorageClass (Provisioned v2)
 
@@ -184,7 +181,7 @@ spec:
       storage: 10Ti
 ```
 
-Run a one-time CPU `Job` on the system node pool to download model weights once into `/models` (so GPU nodes never sit idle downloading weights):
+Run a one-time CPU `Job` on the system node pool to download the model weights into `/models`:
 
 ```yaml
 apiVersion: batch/v1
@@ -217,7 +214,7 @@ spec:
 
 #### 3. Reference the Shared PVC in Your Helm Values
 
-Mount `vllm-model-store` read-only for weights and optionally mount a separate read-write `subPath` for `VLLM_CACHE_ROOT` / `TORCHINDUCTOR_CACHE_DIR` to share `torch.compile` caches across replicas. vLLM automatically detects `NFS4` and enables multi-threaded safetensors prefetching when weights fit in host RAM:
+Wait for the download Job to complete before deploying the replicas. Mount `vllm-model-store` read-only at `/models` and set `modelURL` to the directory the Job populated. vLLM automatically detects `NFS4` and enables multi-threaded safetensors prefetching when weights fit in host RAM:
 
 ```yaml
 servingEngineSpec:
@@ -236,11 +233,6 @@ servingEngineSpec:
           - "Qwen/Qwen2.5-32B-Instruct"
           - "--safetensors-prefetch-num-threads"
           - "16"
-      env:
-        - name: VLLM_CACHE_ROOT
-          value: "/cache/vllm"
-        - name: TORCHINDUCTOR_CACHE_DIR
-          value: "/cache/vllm/inductor"
       extraVolumes:
         - name: shared-model-store
           persistentVolumeClaim:
@@ -249,9 +241,6 @@ servingEngineSpec:
         - name: shared-model-store
           mountPath: /models
           readOnly: true
-        - name: shared-model-store
-          mountPath: /cache/vllm
-          subPath: vllm-compile-cache
 ```
 
 ### Step 3: Deploy the Application Using Helm
