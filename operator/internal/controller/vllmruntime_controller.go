@@ -1262,13 +1262,16 @@ func (r *VLLMRuntimeReconciler) reconcileScaledObject(
 		},
 		"triggers": []map[string]interface{}{
 			{
-				"type":       "prometheus",
-				"metricType": "Value",
+				// Keeps one replica while requests arrive and starts the first one from zero.
+				// AverageValue asks for value / threshold replicas in total. With Value the HPA
+				// multiplies the current count by that ratio, so 1 / 1 holds every replica.
+				// max: the query has one series per router pod, sum would ask for one replica each.
+				"type": "prometheus",
 				"metadata": map[string]string{
 					"serverAddress": prometheusAddr,
 					"metricName":    "vllm_incoming_keepalive",
 					"query": fmt.Sprintf(
-						`sum(rate(vllm:num_incoming_requests_total{namespace="%s", model="%s"}[2m]) > bool 0)`,
+						`max(rate(vllm:num_incoming_requests_total{namespace="%s", model="%s"}[2m]) > bool 0)`,
 						vllmRuntime.Namespace,
 						servedModelName,
 					),
