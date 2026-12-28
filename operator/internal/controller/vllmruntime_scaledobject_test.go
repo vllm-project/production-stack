@@ -75,6 +75,9 @@ func TestKeepaliveTriggerAsksForOneReplica(t *testing.T) {
 	if err := r.reconcileScaledObject(context.Background(), vllmRuntime); err != nil {
 		t.Fatal(err)
 	}
+	if applied == nil {
+		t.Fatal("ScaledObject was not applied")
+	}
 
 	triggers := applied.Object["spec"].(map[string]interface{})["triggers"].([]map[string]interface{})
 	found := false
