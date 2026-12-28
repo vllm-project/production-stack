@@ -369,6 +369,18 @@ class KvawareRouter(RoutingInterface):
                 pass
             self.lmcache_cluster_monitor_task = None
 
+    @staticmethod
+    def live_request_stats(
+        request: Optional[Request], request_stats: Dict[str, RequestStats]
+    ) -> Dict[str, RequestStats]:
+        """Current `request_stats`, so a burst does not score against the
+        pre-burst snapshot. Falls back to `request_stats` without a monitor."""
+        state = getattr(getattr(request, "app", None), "state", None)
+        monitor = getattr(state, "request_stats_monitor", None)
+        if monitor is None:
+            return request_stats
+        return monitor.get_request_stats(time.time())
+
     async def route_request(
         self,
         endpoints: List[EndpointInfo],
@@ -470,7 +482,10 @@ class KvawareRouter(RoutingInterface):
             # Update the hash ring with the current list of endpoints
             self._update_hash_ring(endpoints)
             if session_id is None:
-                # Route based on QPS if no session ID is present
+                # Route based on QPS if no session ID is present. Read the
+                # stats after the lookup await, or a burst routes against
+                # the pre-burst snapshot.
+                request_stats = self.live_request_stats(request, request_stats)
                 url = self._qps_routing(endpoints, request_stats)
             else:
                 # Use the hash ring to get the endpoint for the session ID
@@ -523,18 +538,6 @@ class LoadAwareRouter(KvawareRouter):
         #: above fleet-average load".
         self.beta = _loadaware_beta(loadaware_beta)
         logger.info(f"Initialized LoadAwareRouter with beta={self.beta}")
-
-    @staticmethod
-    def live_request_stats(
-        request: Optional[Request], request_stats: Dict[str, RequestStats]
-    ) -> Dict[str, RequestStats]:
-        """Current `request_stats`, so a burst does not score against the
-        pre-burst snapshot. Falls back to `request_stats` without a monitor."""
-        state = getattr(getattr(request, "app", None), "state", None)
-        monitor = getattr(state, "request_stats_monitor", None)
-        if monitor is None:
-            return request_stats
-        return monitor.get_request_stats(time.time())
 
     @staticmethod
     def load_penalty(request_stats: Dict[str, RequestStats], url: str) -> int:
