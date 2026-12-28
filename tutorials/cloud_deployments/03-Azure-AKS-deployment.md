@@ -122,6 +122,21 @@ This command deploys the NVIDIA device plugin to the AKS cluster. The NVIDIA dev
 
 To avoid re-downloading large model weights on every GPU pod startup or scale-out event, store model weights once on an **Azure Files SSD Provisioned v2 (`PremiumV2_LRS`, NFS 4.1)** share and mount it as a `ReadWriteMany` (RWX) PVC across all vLLM replicas. AKS includes the `file.csi.azure.com` CSI driver by default.
 
+```mermaid
+flowchart TD
+    accTitle: Shared model storage for two vLLM replicas on AKS
+    accDescr: A download Job writes the model once to Azure Files. Both replicas read the same weights and can optionally share a writable compile cache on the same NFS share.
+    hub["Hugging Face Hub"] -->|Download once| job["AKS Job: download-qwen25-32b"]
+    job -->|Write to /models| share[("Azure Files SSD · NFS 4.1<br/>RWX PVC: vllm-model-store")]
+    share -->|Read-only /models| a["vLLM replica 1 · 1 GPU"]
+    share -->|Read-only /models| b["vLLM replica 2 · 1 GPU"]
+    share -.- cache["Optional writable subPath<br/>vllm-compile-cache"]
+    cache -.- a
+    cache -.- b
+```
+
+Both replicas load `/models/Qwen2.5-32B-Instruct` from the same share. The dashed lines show the optional read-write mount at `/cache/vllm`. Only that mount needs write access in the serving pods.
+
 #### 1. Create an NFS 4.1 StorageClass (Provisioned v2)
 
 Save the following as `azurefiles-nfs-sc.yaml` and apply it:
