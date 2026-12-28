@@ -759,6 +759,27 @@ async def send_request_to_decode(
             yield chunk
 
 
+def _num_completion_prompts(request_json: dict) -> int:
+    """Number of prompts vLLM serves for one /v1/completions body.
+
+    A string or a flat list of token IDs is one prompt; a list of strings or
+    of token-ID lists is one prompt per element. Each prompt embedding adds
+    one more. Bodies without these fields (e.g. chat completions) count 0.
+    """
+    count = 0
+    prompt = request_json.get("prompt")
+    if isinstance(prompt, list) and prompt and isinstance(prompt[0], (str, list)):
+        count += len(prompt)
+    elif prompt is not None:
+        count += 1
+    prompt_embeds = request_json.get("prompt_embeds")
+    if isinstance(prompt_embeds, list):
+        count += len(prompt_embeds)
+    elif prompt_embeds is not None:
+        count += 1
+    return count
+
+
 async def route_orchestrated_disaggregated_request(
     request: Request,
     endpoint: str,
@@ -807,9 +828,23 @@ async def route_orchestrated_disaggregated_request(
     logger.info(f"[{request_id}] Prefill endpoint: {prefill_url}")
     logger.info(f"[{request_id}] Decode endpoint: {decode_url}")
 
+    # Each prompt of a batched completions request is a separate engine request
+    # with its own KV, but the prefill response carries the kv_transfer_params
+    # of the first prompt only. Forwarding them would make the decoder load the
+    # first prompt's KV for every prompt, so such a request skips prefill and
+    # runs on the decode endpoint alone.
+    num_prompts = _num_completion_prompts(request_json)
+    skip_prefill = num_prompts > 1
+
     # Step 1: Send to Prefill with max_tokens=1
     prefill_api_url = f"{prefill_url}{endpoint}"
-    logger.info(f"[{request_id}] Sending prefill request to {prefill_api_url}")
+    if skip_prefill:
+        logger.info(
+            f"[{request_id}] {num_prompts} prompts in one request; "
+            f"skipping disaggregated prefill"
+        )
+    else:
+        logger.info(f"[{request_id}] Sending prefill request to {prefill_api_url}")
 
     # Create prefill request with max_tokens=1 to optimize prefill step
     # Also add kv_transfer_params to enable disaggregated mode on prefill
@@ -839,49 +874,52 @@ async def route_orchestrated_disaggregated_request(
         # Use the shared aiohttp client from app state
         client: aiohttp.ClientSession = request.app.state.aiohttp_client_wrapper()
 
-        # Send to Prefill
-        async with client.post(
-            prefill_api_url,
-            json=prefill_request_json,
-            headers={
-                "Content-Type": "application/json",
-                "X-Request-Id": request_id,
-            },
-            timeout=aiohttp.ClientTimeout(total=300),
-        ) as prefill_resp:
-            if prefill_resp.status != 200:
-                error_text = await prefill_resp.text()
-                logger.error(
-                    f"[{request_id}] Prefill failed with status {prefill_resp.status}: {error_text}"
-                )
-                return JSONResponse(
-                    status_code=prefill_resp.status,
-                    content={"error": f"Prefill failed: {error_text}"},
-                    headers={"X-Request-Id": request_id},
-                )
-
-            prefill_data = await prefill_resp.json()
-            et = time.time()
-            logger.info(f"[{request_id}] Prefill completed in {et - st:.4f}s (TTFT)")
-            logger.debug(
-                f"[{request_id}] Prefill response keys: {prefill_data.keys() if isinstance(prefill_data, dict) else 'not a dict'}"
-            )
-
-        # Step 2: Extract kv_transfer_params and send to Decode
-        # kv_transfer_params is the vLLM/NxDI-supported field for KV cache handoff
-        # Reference: NxDI toy_proxy_server.py
         decode_request = request_json.copy()
-        kv_transfer_params = prefill_data.get("kv_transfer_params", {})
-        if kv_transfer_params:
-            # Set remote_host to prefill endpoint for KV cache retrieval
-            kv_transfer_params["remote_host"] = prefill_url.split("://")[1].split(":")[
-                0
-            ]
-            decode_request["kv_transfer_params"] = kv_transfer_params
-        else:
-            logger.warning(
-                f"[{request_id}] Prefill response did not contain kv_transfer_params"
-            )
+        if not skip_prefill:
+            # Send to Prefill
+            async with client.post(
+                prefill_api_url,
+                json=prefill_request_json,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Request-Id": request_id,
+                },
+                timeout=aiohttp.ClientTimeout(total=300),
+            ) as prefill_resp:
+                if prefill_resp.status != 200:
+                    error_text = await prefill_resp.text()
+                    logger.error(
+                        f"[{request_id}] Prefill failed with status {prefill_resp.status}: {error_text}"
+                    )
+                    return JSONResponse(
+                        status_code=prefill_resp.status,
+                        content={"error": f"Prefill failed: {error_text}"},
+                        headers={"X-Request-Id": request_id},
+                    )
+
+                prefill_data = await prefill_resp.json()
+                et = time.time()
+                logger.info(
+                    f"[{request_id}] Prefill completed in {et - st:.4f}s (TTFT)"
+                )
+                logger.debug(
+                    f"[{request_id}] Prefill response keys: {prefill_data.keys() if isinstance(prefill_data, dict) else 'not a dict'}"
+                )
+
+            # Step 2: Extract kv_transfer_params and send to Decode
+            # kv_transfer_params is the vLLM/NxDI-supported field for KV cache handoff
+            # Reference: NxDI toy_proxy_server.py
+            kv_transfer_params = prefill_data.get("kv_transfer_params", {})
+            if kv_transfer_params:
+                # Set remote_host to prefill endpoint for KV cache retrieval
+                kv_transfer_params["remote_host"] = prefill_url.split("://")[1].split(
+                    ":"
+                )[0]
+                decode_request["kv_transfer_params"] = kv_transfer_params
+            else:
+                logger.warning(
+                    f"[{request_id}] Prefill response did not contain kv_transfer_params"
+                )
 
         decode_api_url = f"{decode_url}{endpoint}"
         logger.info(f"[{request_id}] Sending decode request to {decode_api_url}")
