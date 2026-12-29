@@ -133,17 +133,25 @@ REVISION: 1
    - The `vllm-llama3-engine-service` exposes the serving engine.
    - The `vllm-router-service` handles routing and load balancing across model-serving pods.
 
-3. Test the health endpoint:
+3. Test the router's health endpoint. The router Service uses a cluster-internal IP. Forward its HTTP port to your machine.
 
    ```bash
-   curl http://<SERVICE_IP>/health
+   kubectl --namespace default port-forward svc/vllm-router-service 30080:80
    ```
 
-   Replace `<SERVICE_IP>` with the external IP of the service. If everything is configured correctly, you will get:
+   In another terminal, check the router's health.
+
+   ```bash
+   curl -fsS http://127.0.0.1:30080/health
+   ```
+
+   A healthy router returns HTTP 200 with the following response.
 
    ```plaintext
    {"status":"healthy"}
    ```
+
+   Stop the port forward with Ctrl+C when you finish testing.
 
 Please refer to Step 3 in the [01-minimal-helm-installation](01-minimal-helm-installation.md) tutorial for querying the deployed vLLM service.
 
