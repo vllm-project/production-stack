@@ -8,7 +8,11 @@ from unittest import mock
 from fastapi import BackgroundTasks
 
 import vllm_router.services.request_service.request as request_module
-from vllm_router.routers.routing_logic import DisaggregatedPrefillOrchestratedRouter
+from vllm_router.routers.routing_logic import (
+    DisaggregatedPrefillOrchestratedRouter,
+    RoutingLogic,
+    initialize_routing_logic,
+)
 from vllm_router.stats.request_stats import RequestStatsMonitor
 from vllm_router.utils import SingletonABCMeta
 
@@ -37,13 +41,15 @@ PD = [
 
 
 def _router(labels_as_string=False):
+    # Built the way the router starts, so attributes set by
+    # initialize_routing_logic (max_instance_failover_reroute_attempts) exist.
     SingletonABCMeta._instances.pop(DisaggregatedPrefillOrchestratedRouter, None)
-    if labels_as_string:
-        router = DisaggregatedPrefillOrchestratedRouter("prefill", "decode")
-    else:
-        router = DisaggregatedPrefillOrchestratedRouter(["prefill"], ["decode"])
-    router.max_instance_failover_reroute_attempts = 0  # set by initialize_routing_logic
-    return router
+    labels = ("prefill", "decode") if labels_as_string else (["prefill"], ["decode"])
+    return initialize_routing_logic(
+        RoutingLogic.DISAGGREGATED_PREFILL_ORCHESTRATED,
+        prefill_model_labels=labels[0],
+        decode_model_labels=labels[1],
+    )
 
 
 def _is_pd_model(body, endpoints, labels_as_string=False, aliases=None):
