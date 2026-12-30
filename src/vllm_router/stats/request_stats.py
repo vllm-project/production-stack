@@ -64,7 +64,7 @@ class MovingAverageMonitor:
         self.sliding_window_size = sliding_window_size
         self.timestamps: Deque[float] = deque()
         self.values: Deque[float] = deque()
-        # Running sum of self.values, so the per-request stats calls are O(1).
+        # Running sum of self.values, so reading the stats does not sum the window.
         self._sum = 0
         # Values expired since self._sum was last recomputed from the window.
         self._expired = 0
