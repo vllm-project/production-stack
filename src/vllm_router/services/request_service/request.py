@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 import json
 import os
 import time
@@ -22,6 +23,7 @@ import aiohttp
 
 # --- Request Processing & Routing ---
 from aiohttp import FormData
+from anyio import CancelScope
 from fastapi import BackgroundTasks, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from requests import JSONDecodeError
@@ -99,6 +101,46 @@ _HEADERS_TO_STRIP_FROM_RESPONSE = {
     "connection",
     "server",
 }
+
+
+class _BackendStreamingResponse(StreamingResponse):
+    """Close the upstream response even if ASGI send fails between chunks."""
+
+    def __init__(self, content, *, backend_stream, parent_span=None, **kwargs):
+        super().__init__(content, **kwargs)
+        self._backend_stream = backend_stream
+        self._parent_span = parent_span
+
+    async def _close_streams(self):
+        try:
+            await self.body_iterator.aclose()
+        finally:
+            try:
+                await self._backend_stream.aclose()
+            finally:
+                # traced_stream ends the parent span on normal exhaustion
+                # and errors. An abandoned or never-started iterator may not.
+                if self._parent_span is not None and self._parent_span.is_recording():
+                    end_span(self._parent_span)
+
+    async def __call__(self, scope, receive, send):
+        response_failed = False
+        try:
+            await super().__call__(scope, receive, send)
+        except BaseException:
+            response_failed = True
+            raise
+        finally:
+            # On client disconnect the iterator may still be suspended (or
+            # never entered), so Starlette's async-for alone won't close it.
+            try:
+                with CancelScope(shield=True):
+                    await self._close_streams()
+            except (Exception, asyncio.CancelledError):
+                if not response_failed:
+                    raise
+                # A cleanup failure must not replace the transport failure.
+                logger.exception("Error closing backend stream after response failure")
 
 
 def _is_json_media_type(content_type: str) -> bool:
@@ -383,6 +425,9 @@ async def process_request(
             background_tasks.add_task(
                 request.app.state.callbacks.post_request, request, full_response
             )
+    except (GeneratorExit, asyncio.CancelledError):
+        request_status = "aborted"
+        raise
     except Exception as e:
         request_status = "error"
         # Track other errors
@@ -712,8 +757,10 @@ async def route_general_request(
             end_span(span, error=e, status_code=500) if tracing_active else None
             raise
 
-    return StreamingResponse(
+    return _BackendStreamingResponse(
         traced_stream(),
+        backend_stream=stream_generator,
+        parent_span=span,
         status_code=status,
         headers=headers_dict,
         media_type=media_type,
