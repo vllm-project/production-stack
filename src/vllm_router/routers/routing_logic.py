@@ -1145,8 +1145,12 @@ class DisaggregatedPrefillOrchestratedRouter(RoutingInterface):
             f"decode_labels={self.decode_model_labels}"
         )
 
-    def _find_endpoints(self, endpoints: List[EndpointInfo]):
+    def _find_endpoints(
+        self, endpoints: List[EndpointInfo], *, require_prefill: bool = True
+    ):
         """Find prefill and decode endpoints based on model labels.
+
+        A decode-only request does not need a ready prefill endpoint.
 
         Raises:
             HTTPException: 503 if prefill or decode endpoints are not available.
@@ -1160,7 +1164,7 @@ class DisaggregatedPrefillOrchestratedRouter(RoutingInterface):
             e for e in endpoints if e.model_label in self.decode_model_labels
         ]
 
-        if not prefiller_endpoints:
+        if require_prefill and not prefiller_endpoints:
             logger.warning(
                 f"No prefill endpoints found with labels {self.prefill_model_labels}. "
                 f"Available endpoints: {[(e.url, e.model_label) for e in endpoints]}"

@@ -759,6 +759,37 @@ async def send_request_to_decode(
             yield chunk
 
 
+def _is_batched_completion(request_json: dict) -> bool:
+    """Whether a completion has more than one independent prompt input."""
+    prompt = request_json.get("prompt")
+    if isinstance(prompt, list):
+        if not prompt:
+            prompt_count = 0
+        elif all(isinstance(item, str) for item in prompt) or all(
+            isinstance(item, list) for item in prompt
+        ):
+            prompt_count = len(prompt)
+        else:
+            # Flat tokens form one prompt, including coercible mixed scalar
+            # values. Leave malformed mixtures to backend validation.
+            prompt_count = 1
+    elif prompt is None or isinstance(prompt, str):
+        prompt_count = int(prompt is not None)
+    else:
+        return False
+
+    embeddings = request_json.get("prompt_embeds")
+    if isinstance(embeddings, list):
+        if not all(isinstance(item, str) for item in embeddings):
+            return False
+        embedding_count = len(embeddings)
+    elif embeddings is None or isinstance(embeddings, str):
+        embedding_count = int(embeddings is not None)
+    else:
+        return False
+    return prompt_count + embedding_count > 1
+
+
 async def route_orchestrated_disaggregated_request(
     request: Request,
     endpoint: str,
@@ -774,11 +805,27 @@ async def route_orchestrated_disaggregated_request(
     4. Forward kv_transfer_params to Decode endpoint
     5. Stream decode response back to client
 
+    Batched completions are sent directly to the decoder, since the prefill
+    response can describe only the first prompt's KV cache.
+
     Reference: NxDI/examples/vllm/disaggregated_inference/toy_proxy_server.py
     """
     in_router_time = time.time()
     request_id = request.headers.get("X-Request-Id") or str(uuid.uuid4())
-    request_json = await request.json()
+    try:
+        request_json = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Invalid request: request body must be valid JSON."},
+            headers={"X-Request-Id": request_id},
+        )
+    if not isinstance(request_json, dict):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Invalid request: request body must be a JSON object."},
+            headers={"X-Request-Id": request_id},
+        )
 
     logger.info(f"[{request_id}] Starting orchestrated disaggregated inference")
 
@@ -788,8 +835,11 @@ async def route_orchestrated_disaggregated_request(
 
     # Use router's _find_endpoints method to get prefill and decode endpoints
     router = request.app.state.router
+    decode_only = endpoint == "/v1/completions" and _is_batched_completion(request_json)
     try:
-        prefiller_endpoints, decoder_endpoints = router._find_endpoints(endpoints)
+        prefiller_endpoints, decoder_endpoints = router._find_endpoints(
+            endpoints, require_prefill=not decode_only
+        )
     except ValueError as e:
         logger.error(f"[{request_id}] Endpoint discovery failed: {e}")
         return JSONResponse(
@@ -798,39 +848,12 @@ async def route_orchestrated_disaggregated_request(
             headers={"X-Request-Id": request_id},
         )
 
-    # Use round-robin load balancing to select prefill and decode endpoints
-    prefill_endpoint = router.select_prefill_endpoint(prefiller_endpoints)
+    prefill_endpoint = (
+        None if decode_only else router.select_prefill_endpoint(prefiller_endpoints)
+    )
     decode_endpoint = router.select_decode_endpoint(decoder_endpoints)
-    prefill_url = prefill_endpoint.url
     decode_url = decode_endpoint.url
-
-    logger.info(f"[{request_id}] Prefill endpoint: {prefill_url}")
     logger.info(f"[{request_id}] Decode endpoint: {decode_url}")
-
-    # Step 1: Send to Prefill with max_tokens=1
-    prefill_api_url = f"{prefill_url}{endpoint}"
-    logger.info(f"[{request_id}] Sending prefill request to {prefill_api_url}")
-
-    # Create prefill request with max_tokens=1 to optimize prefill step
-    # Also add kv_transfer_params to enable disaggregated mode on prefill
-    # Reference: NxDI toy_proxy_server.py
-    prefill_request_json = request_json.copy()
-    prefill_request_json["max_tokens"] = 1
-    if "max_completion_tokens" in prefill_request_json:
-        prefill_request_json["max_completion_tokens"] = 1
-    # Enable disaggregated inference mode - prefill will return kv_transfer_params
-    prefill_request_json["kv_transfer_params"] = {
-        "do_remote_decode": True,
-        "do_remote_prefill": False,
-        "remote_engine_id": None,
-        "remote_block_ids": None,
-        "remote_host": None,
-        "remote_port": None,
-    }
-    # Disable streaming for prefill to get full response with kv_transfer_params
-    prefill_request_json["stream"] = False
-    if "stream_options" in prefill_request_json:
-        del prefill_request_json["stream_options"]
 
     st = time.time()
     is_streaming = request_json.get("stream", False)
@@ -838,50 +861,85 @@ async def route_orchestrated_disaggregated_request(
     try:
         # Use the shared aiohttp client from app state
         client: aiohttp.ClientSession = request.app.state.aiohttp_client_wrapper()
-
-        # Send to Prefill
-        async with client.post(
-            prefill_api_url,
-            json=prefill_request_json,
-            headers={
-                "Content-Type": "application/json",
-                "X-Request-Id": request_id,
-            },
-            timeout=aiohttp.ClientTimeout(total=300),
-        ) as prefill_resp:
-            if prefill_resp.status != 200:
-                error_text = await prefill_resp.text()
-                logger.error(
-                    f"[{request_id}] Prefill failed with status {prefill_resp.status}: {error_text}"
-                )
-                return JSONResponse(
-                    status_code=prefill_resp.status,
-                    content={"error": f"Prefill failed: {error_text}"},
-                    headers={"X-Request-Id": request_id},
-                )
-
-            prefill_data = await prefill_resp.json()
-            et = time.time()
-            logger.info(f"[{request_id}] Prefill completed in {et - st:.4f}s (TTFT)")
-            logger.debug(
-                f"[{request_id}] Prefill response keys: {prefill_data.keys() if isinstance(prefill_data, dict) else 'not a dict'}"
-            )
-
-        # Step 2: Extract kv_transfer_params and send to Decode
-        # kv_transfer_params is the vLLM/NxDI-supported field for KV cache handoff
-        # Reference: NxDI toy_proxy_server.py
         decode_request = request_json.copy()
-        kv_transfer_params = prefill_data.get("kv_transfer_params", {})
-        if kv_transfer_params:
-            # Set remote_host to prefill endpoint for KV cache retrieval
-            kv_transfer_params["remote_host"] = prefill_url.split("://")[1].split(":")[
-                0
-            ]
-            decode_request["kv_transfer_params"] = kv_transfer_params
+        if decode_only:
+            # The completion response cannot carry distinct KV transfer
+            # parameters for several prompts. Compute the KV on decode instead.
+            decode_request.pop("kv_transfer_params", None)
+            logger.info(f"[{request_id}] Skipping prefill for batched completions")
         else:
-            logger.warning(
-                f"[{request_id}] Prefill response did not contain kv_transfer_params"
-            )
+            prefill_url = prefill_endpoint.url
+            logger.info(f"[{request_id}] Prefill endpoint: {prefill_url}")
+
+            # Step 1: Send to Prefill with max_tokens=1
+            prefill_api_url = f"{prefill_url}{endpoint}"
+            logger.info(f"[{request_id}] Sending prefill request to {prefill_api_url}")
+
+            # Create prefill request with max_tokens=1 to optimize prefill step
+            # Also add kv_transfer_params to enable disaggregated mode on prefill
+            # Reference: NxDI toy_proxy_server.py
+            prefill_request_json = request_json.copy()
+            prefill_request_json["max_tokens"] = 1
+            if "max_completion_tokens" in prefill_request_json:
+                prefill_request_json["max_completion_tokens"] = 1
+            # Enable disaggregated inference mode - prefill will return kv_transfer_params
+            prefill_request_json["kv_transfer_params"] = {
+                "do_remote_decode": True,
+                "do_remote_prefill": False,
+                "remote_engine_id": None,
+                "remote_block_ids": None,
+                "remote_host": None,
+                "remote_port": None,
+            }
+            # Disable streaming for prefill to get full response with kv_transfer_params
+            prefill_request_json["stream"] = False
+            if "stream_options" in prefill_request_json:
+                del prefill_request_json["stream_options"]
+
+            # Send to Prefill
+            async with client.post(
+                prefill_api_url,
+                json=prefill_request_json,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Request-Id": request_id,
+                },
+                timeout=aiohttp.ClientTimeout(total=300),
+            ) as prefill_resp:
+                if prefill_resp.status != 200:
+                    error_text = await prefill_resp.text()
+                    logger.error(
+                        f"[{request_id}] Prefill failed with status {prefill_resp.status}: {error_text}"
+                    )
+                    return JSONResponse(
+                        status_code=prefill_resp.status,
+                        content={"error": f"Prefill failed: {error_text}"},
+                        headers={"X-Request-Id": request_id},
+                    )
+
+                prefill_data = await prefill_resp.json()
+                et = time.time()
+                logger.info(
+                    f"[{request_id}] Prefill completed in {et - st:.4f}s (TTFT)"
+                )
+                logger.debug(
+                    f"[{request_id}] Prefill response keys: {prefill_data.keys() if isinstance(prefill_data, dict) else 'not a dict'}"
+                )
+
+            # Step 2: Extract kv_transfer_params and send to Decode
+            # kv_transfer_params is the vLLM/NxDI-supported field for KV cache handoff
+            # Reference: NxDI toy_proxy_server.py
+            kv_transfer_params = prefill_data.get("kv_transfer_params", {})
+            if kv_transfer_params:
+                # Set remote_host to prefill endpoint for KV cache retrieval
+                kv_transfer_params["remote_host"] = prefill_url.split("://")[1].split(
+                    ":"
+                )[0]
+                decode_request["kv_transfer_params"] = kv_transfer_params
+            else:
+                logger.warning(
+                    f"[{request_id}] Prefill response did not contain kv_transfer_params"
+                )
 
         decode_api_url = f"{decode_url}{endpoint}"
         logger.info(f"[{request_id}] Sending decode request to {decode_api_url}")
