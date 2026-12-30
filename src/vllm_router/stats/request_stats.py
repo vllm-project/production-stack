@@ -64,10 +64,9 @@ class MovingAverageMonitor:
         self.sliding_window_size = sliding_window_size
         self.timestamps: Deque[float] = deque()
         self.values: Deque[float] = deque()
-        # Running sum of self.values, so reading the stats does not sum the window.
+        # Sum of self.values, kept so that reading the stats does not add up the
+        # window. Exact for counts and for differences of time.time().
         self._sum = 0
-        # Values expired since self._sum was last recomputed from the window.
-        self._expired = 0
         # The --log-stats thread expires values while the event loop updates.
         self._lock = threading.Lock()
 
@@ -102,11 +101,6 @@ class MovingAverageMonitor:
         ):
             self.timestamps.popleft()
             self._sum -= self.values.popleft()
-            self._expired += 1
-        # Re-sum once per window of expiries to drop the float rounding error.
-        if self._expired >= len(self.values):
-            self._sum = sum(self.values)
-            self._expired = 0
 
     def get_average(self) -> float:
         with self._lock:
