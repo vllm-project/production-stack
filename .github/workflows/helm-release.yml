@@ -44,6 +44,7 @@ jobs:
           helm dependency build helm/
 
       - name: Run chart-releaser
+        id: chart-releaser
         if: ${{ github.event_name == 'push' || github.event.inputs.release_type == 'helm_only' || github.event.inputs.release_type == 'all' }}
         uses: helm/chart-releaser-action@a0d2dc62c5e491af8ef6ba64a2e02bcf3fb33aa1 # v1.7.0
         with:
@@ -52,6 +53,38 @@ jobs:
           charts_dir: "."
         env:
           CR_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+
+      - name: Append generated release notes
+        if: >-
+          (github.event_name == 'push' || github.event.inputs.release_type == 'helm_only' || github.event.inputs.release_type == 'all') &&
+          steps.chart-releaser.outputs.changed_charts != ''
+        env:
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+        run: |
+          set -euo pipefail
+          CHART_NAME=$(grep -oP '^name:\s*\K\S+' helm/Chart.yaml)
+          CHART_VERSION=$(grep -oP '^version:\s*\K\S+' helm/Chart.yaml)
+          TAG="${CHART_NAME}-${CHART_VERSION}"
+          if ! EXISTING_BODY=$(gh release view "$TAG" --json body --jq '.body'); then
+            echo "Release $TAG not found; skipping."
+            exit 0
+          fi
+          if echo "$EXISTING_BODY" | grep -q "## What's Changed"; then
+            echo "Release $TAG already contains generated release notes; skipping."
+            exit 0
+          fi
+          GENERATED_NOTES=$(gh api \
+            --method POST \
+            "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f "tag_name=${TAG}" \
+            --jq '.body')
+          {
+            if [ -n "$EXISTING_BODY" ]; then
+              printf '%s\n\n' "$EXISTING_BODY"
+            fi
+            printf '%s\n' "$GENERATED_NOTES"
+          } > /tmp/release-notes.md
+          gh release edit "$TAG" --notes-file /tmp/release-notes.md
 
   release-docker:
     needs: release
