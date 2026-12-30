@@ -1,7 +1,10 @@
+import asyncio
+import threading
 from unittest.mock import MagicMock
 
 import pytest
 
+from vllm_router import service_discovery
 from vllm_router.service_discovery import StaticServiceDiscovery
 
 
@@ -109,6 +112,84 @@ def test_init_when_endpoint_health_check_disabled_does_not_call_start_health_che
         decode_model_labels=None,
     )
     discovery_instance.start_health_check_task.assert_not_called()
+
+
+def test_close_completes_health_check_shutdown_before_stopping_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("vllm_router.utils.is_model_healthy", lambda *_: True)
+    warn = MagicMock()
+    monkeypatch.setattr(service_discovery.logger, "warning", warn)
+    discovery = StaticServiceDiscovery(
+        app=None,
+        urls=["http://127.0.0.1:1"],
+        models=["m-a"],
+        model_types=["completion"],
+        static_backend_health_checks=True,
+    )
+    started = threading.Event()
+    cleaned_up = threading.Event()
+
+    async def background_task():
+        started.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            await asyncio.sleep(0)
+            cleaned_up.set()
+
+    asyncio.run_coroutine_threadsafe(background_task(), discovery.loop)
+    try:
+        assert started.wait(timeout=5)
+    finally:
+        discovery.close()
+
+    assert cleaned_up.is_set()
+    assert not discovery.thread.is_alive()
+    assert discovery.loop.is_closed()
+    # The shutdown result must be delivered, rather than hitting the 15s timeout.
+    warn.assert_not_called()
+    discovery.close()
+
+
+def test_reconfigure_static_discovery_closes_old_loop_without_shutdown_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("vllm_router.utils.is_model_healthy", lambda *_: True)
+    monkeypatch.setattr(service_discovery, "_global_service_discovery", None)
+    warn = MagicMock()
+    monkeypatch.setattr(service_discovery.logger, "warning", warn)
+    old = service_discovery.initialize_service_discovery(
+        service_discovery.ServiceDiscoveryType.STATIC,
+        app=None,
+        urls=["http://127.0.0.1:1", "http://127.0.0.1:2"],
+        models=["m-a", "m-a"],
+        model_types=["completion", "completion"],
+        static_backend_health_checks=True,
+    )
+    try:
+        new = service_discovery.reconfigure_service_discovery(
+            service_discovery.ServiceDiscoveryType.STATIC,
+            app=None,
+            urls=["http://127.0.0.1:1"],
+            models=["m-a"],
+        )
+        assert new is service_discovery.get_service_discovery()
+        assert [endpoint.url for endpoint in new.get_endpoint_info()] == [
+            "http://127.0.0.1:1"
+        ]
+        assert old.loop.is_closed()
+        assert not old.thread.is_alive()
+        warn.assert_not_called()
+    finally:
+        service_discovery.get_service_discovery().close()
+
+
+def test_close_with_health_checks_disabled_is_idempotent() -> None:
+    discovery = StaticServiceDiscovery(app=None, urls=[], models=[])
+    discovery.close()
+    discovery.close()
+    assert not hasattr(discovery, "loop")
 
 
 def test_get_unhealthy_endpoint_hashes_when_only_healthy_models_exist_does_not_return_unhealthy_endpoint_hashes(

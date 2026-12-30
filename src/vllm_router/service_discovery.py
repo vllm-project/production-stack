@@ -428,9 +428,13 @@ class StaticServiceDiscovery(ServiceDiscovery):
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
-                self.loop.stop()
 
             future = asyncio.run_coroutine_threadsafe(shutdown(), self.loop)
+            # Stopping the loop inside shutdown can prevent the future's result
+            # from being delivered. Stop only after that future has completed.
+            future.add_done_callback(
+                lambda _: self.loop.call_soon_threadsafe(self.loop.stop)
+            )
             try:
                 future.result(timeout=15.0)
             except asyncio.TimeoutError:
