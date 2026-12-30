@@ -812,7 +812,20 @@ async def route_orchestrated_disaggregated_request(
     """
     in_router_time = time.time()
     request_id = request.headers.get("X-Request-Id") or str(uuid.uuid4())
-    request_json = await request.json()
+    try:
+        request_json = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Invalid request: request body must be valid JSON."},
+            headers={"X-Request-Id": request_id},
+        )
+    if not isinstance(request_json, dict):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Invalid request: request body must be a JSON object."},
+            headers={"X-Request-Id": request_id},
+        )
 
     logger.info(f"[{request_id}] Starting orchestrated disaggregated inference")
 
