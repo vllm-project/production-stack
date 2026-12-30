@@ -68,7 +68,7 @@ class MovingAverageMonitor:
         self._sum = 0
         # Values expired since self._sum was last recomputed from the window.
         self._expired = 0
-        # The --log-stats thread reads the monitors while the event loop updates.
+        # The --log-stats thread expires values while the event loop updates.
         self._lock = threading.Lock()
 
     def update(self, timestamp: float, value: float):
@@ -103,7 +103,7 @@ class MovingAverageMonitor:
             self.timestamps.popleft()
             self._sum -= self.values.popleft()
             self._expired += 1
-        # Re-sum per window of expiries; until then error is ~eps * |expired values|.
+        # Re-sum once per window of expiries to drop the float rounding error.
         if self._expired >= len(self.values):
             self._sum = sum(self.values)
             self._expired = 0

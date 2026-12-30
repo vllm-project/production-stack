@@ -12,15 +12,17 @@ def test_running_sum_matches_the_window(int_values):
     """The running sum equals a fresh sum of the values still in the window."""
     rng = random.Random(0)
     monitor = MovingAverageMonitor(WINDOW)
-    now = 0.0
+    now, window = 0.0, []
     for _ in range(5000):
         # Mostly dense traffic, sometimes a gap that empties the window.
         now += rng.uniform(0, 2 * WINDOW) if rng.random() < 0.02 else rng.random() / 10
         if rng.random() < 0.3:
             monitor.update_no_value(now)
         else:
-            monitor.update(now, 1 if int_values else rng.uniform(0, 100))
-        values = list(monitor.values)
+            window.append((now, 1 if int_values else rng.uniform(0, 100)))
+            monitor.update(*window[-1])
+        window = [(t, v) for t, v in window if t >= now - WINDOW]
+        values = [v for _, v in window]
         if int_values:
             assert monitor.get_sum() == len(values)  # QPS counts stay exact
         assert monitor.get_sum() == pytest.approx(sum(values))
