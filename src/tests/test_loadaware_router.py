@@ -352,6 +352,7 @@ async def test_no_cached_prefix_anywhere_falls_back_to_qps():
         endpoints(URL_A, URL_B), {}, stats, Request(), {"prompt": "x"}
     )
     assert url == URL_B
+    assert not router.hash_ring.get_nodes()
 
 
 @pytest.mark.asyncio

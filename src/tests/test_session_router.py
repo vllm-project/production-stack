@@ -302,3 +302,22 @@ async def test_session_key_in_request_body():
         endpoints, None, request_stats, request, request.body
     )
     assert url2 == "http://engine1.com"
+
+
+@pytest.mark.asyncio
+async def test_qps_only_request_does_not_replace_session_pool():
+    """Switching models without a session should not churn another pool's ring."""
+    router = SessionRouter(session_key="session_id")
+    sticky = Request(headers={"session_id": "abc123"})
+    pool = [EndpointInfo("http://a"), EndpointInfo("http://b")]
+    before = await router.route_request(pool, None, {}, sticky, {})
+
+    other = [EndpointInfo("http://c"), EndpointInfo("http://d")]
+    assert await router.route_request(other, None, {}, Request({}), {}) == "http://c"
+    assert set(router.hash_ring.get_nodes()) == {"http://a", "http://b"}
+    assert await router.route_request(pool, None, {}, sticky, {}) == before
+
+    # A session-bearing request must use the new pool, even with duplicate URLs.
+    selected = await router.route_request(other + other, None, {}, sticky, {})
+    assert selected in {"http://c", "http://d"}
+    assert set(router.hash_ring.get_nodes()) == {"http://c", "http://d"}

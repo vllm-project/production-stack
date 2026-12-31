@@ -134,6 +134,7 @@ async def test_kvaware_uses_tokenizer_for_each_model(monkeypatch):
 
     assert loaded_models == ["model-a", "model-b"]
     assert lookup_tokens == [[1], [2]]
+    assert not router.hash_ring.get_nodes()
 
 
 @pytest.mark.parametrize(

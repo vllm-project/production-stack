@@ -121,14 +121,15 @@ class RoutingInterface(metaclass=SingletonABCMeta):
         """
         Update the hash ring with the current list of endpoints.
         """
-        # Extract endpoint URLs
-        endpoint_urls = [endpoint.url for endpoint in endpoints]
-
-        # Get the current nodes in the hash ring
         current_nodes = set(self.hash_ring.get_nodes())
-
-        # Convert the new endpoint URLs to a set for easy comparison
-        new_nodes = set(endpoint_urls)
+        new_nodes = {endpoint.url for endpoint in endpoints}
+        if current_nodes == new_nodes:
+            return
+        if current_nodes.isdisjoint(new_nodes):
+            # uhashring sorts the ring after every add/remove. Build it once
+            # on first use or when switching to a completely different pool.
+            self.hash_ring = HashRing(list(new_nodes))
+            return
 
         # Remove nodes that are no longer in the list
         for node in current_nodes - new_nodes:
@@ -270,17 +271,10 @@ class SessionRouter(RoutingInterface):
         session_id = self.extract_session_id(request, request_json)
         logger.debug(f"Got session id: {session_id}")
 
-        # Update the hash ring with the current list of endpoints
-        self._update_hash_ring(endpoints)
-
         if session_id is None:
-            # Route based on QPS if no session ID is present
-            url = self._qps_routing(endpoints, request_stats)
-        else:
-            # Use the hash ring to get the endpoint for the session ID
-            url = self.hash_ring.get_node(session_id)
-
-        return url
+            return self._qps_routing(endpoints, request_stats)
+        self._update_hash_ring(endpoints)
+        return self.hash_ring.get_node(session_id)
 
 
 class KvawareRouter(RoutingInterface):
@@ -467,15 +461,10 @@ class KvawareRouter(RoutingInterface):
         ):
             session_id = self.extract_session_id(request, request_json)
             logger.debug(f"Fallback to using session id: {session_id}")
-            # Update the hash ring with the current list of endpoints
-            self._update_hash_ring(endpoints)
             if session_id is None:
-                # Route based on QPS if no session ID is present
-                url = self._qps_routing(endpoints, request_stats)
-            else:
-                # Use the hash ring to get the endpoint for the session ID
-                url = self.hash_ring.get_node(session_id)
-            return url
+                return self._qps_routing(endpoints, request_stats)
+            self._update_hash_ring(endpoints)
+            return self.hash_ring.get_node(session_id)
         logger.info(f"Routing request to {matched_instance_id} found by kvaware router")
         return self.instance_id_to_ip[matched_instance_id]
 
@@ -782,9 +771,9 @@ class LoadAwareRouter(KvawareRouter):
         request_stats = self.live_request_stats(request, request_stats)
         session_id = self.extract_session_id(request, request_json)
         logger.debug(f"Fallback to using session id: {session_id}")
-        self._update_hash_ring(endpoints)
         if session_id is None:
             return self._qps_routing(endpoints, request_stats)
+        self._update_hash_ring(endpoints)
         return self.hash_ring.get_node(session_id)
 
     async def route_request(
