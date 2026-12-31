@@ -1004,8 +1004,19 @@ class K8sServiceNameServiceDiscovery(ServiceDiscovery):
 
         # Start watching engines
         self.running = True
+        # Services seen by the Service watch, keyed by name. A Service object
+        # does not change when the pods behind it become ready or unready, so
+        # readiness transitions are picked up by periodically re-checking
+        # these Services against their Endpoints.
+        self.known_services: Dict[str, Any] = {}
+        self.known_services_lock = threading.Lock()
+        self.readiness_refresh_interval = 5
         self.watcher_thread = threading.Thread(target=self._watch_engines, daemon=True)
         self.watcher_thread.start()
+        self.readiness_thread = threading.Thread(
+            target=self._refresh_service_readiness, daemon=True
+        )
+        self.readiness_thread.start()
         self.prefill_model_labels = prefill_model_labels
         self.decode_model_labels = decode_model_labels
 
@@ -1214,9 +1225,13 @@ class K8sServiceNameServiceDiscovery(ServiceDiscovery):
                     service = event["object"]
                     event_type = event["type"]
                     if event_type == "DELETED":
+                        with self.known_services_lock:
+                            self.known_services.pop(service.metadata.name, None)
                         if service.metadata.name in self.available_engines:
                             self._delete_engine(service.metadata.name)
                         continue
+                    with self.known_services_lock:
+                        self.known_services[service.metadata.name] = service
                     service_name = service.metadata.name
                     is_service_ready = self._check_service_ready(
                         service_name, self.namespace
@@ -1334,6 +1349,50 @@ class K8sServiceNameServiceDiscovery(ServiceDiscovery):
         """
         return self.watcher_thread.is_alive()
 
+    def _refresh_service_readiness(self):
+        """
+        Periodically re-evaluate the readiness of every known Service.
+
+        Readiness comes from the Service's Endpoints, which change without any
+        Service event. Without this, a Service that had no ready pod when it
+        was first seen is never added, and a Service whose pods all go away
+        keeps receiving traffic, until the Service object itself changes.
+        """
+        while self.running:
+            deadline = time.time() + self.readiness_refresh_interval
+            while self.running and time.time() < deadline:
+                time.sleep(0.1)
+            if not self.running:
+                break
+            with self.known_services_lock:
+                services = list(self.known_services.items())
+            for service_name, service in services:
+                try:
+                    self._refresh_one_service(service_name, service)
+                except Exception as e:
+                    logger.error(
+                        f"Failed to refresh readiness of service {service_name}: {e}"
+                    )
+
+    def _refresh_one_service(self, service_name: str, service) -> None:
+        is_service_ready = self._check_service_ready(service_name, self.namespace)
+        with self.available_engines_lock:
+            registered = service_name in self.available_engines
+        if is_service_ready and not registered:
+            model_names = self._get_model_names(service_name)
+            with self.known_services_lock:
+                still_known = service_name in self.known_services
+            if model_names and still_known:
+                logger.info(f"Serving engine {service_name} is ready; adding it")
+                self._add_engine(
+                    service_name, model_names, self._get_model_label(service)
+                )
+        elif not is_service_ready and registered:
+            logger.warning(
+                f"Serving engine {service_name} has no ready endpoints; removing it"
+            )
+            self._delete_engine(service_name)
+
     def close(self):
         """
         Close the service discovery module.
@@ -1341,6 +1400,7 @@ class K8sServiceNameServiceDiscovery(ServiceDiscovery):
         self.running = False
         self.k8s_watcher.stop()
         self.watcher_thread.join()
+        self.readiness_thread.join()
 
     async def initialize_client_sessions(self) -> None:
         """
