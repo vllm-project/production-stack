@@ -13,6 +13,8 @@ methods under test read, so no LMCache controller (and no network) is
 needed.
 """
 
+import asyncio
+from types import SimpleNamespace
 from typing import Any, Dict
 
 import pytest
@@ -92,6 +94,7 @@ def make_router(beta: float = DEFAULT_LOADAWARE_BETA, mapped: bool = True):
     selection-path methods read."""
     router = LoadAwareRouter.__new__(LoadAwareRouter)
     router.beta = beta
+    router._instance_refreshes = {}
     router.instance_id_to_ip = {INST_A: URL_A, INST_B: URL_B} if mapped else {}
     return router
 
@@ -433,6 +436,72 @@ async def test_instance_map_refresh_queries_endpoints_concurrently():
         "instance-10.0.0.1": URL_A,
         "instance-10.0.0.2": URL_B,
     }
+
+
+@pytest.mark.asyncio
+async def test_cold_refresh_is_shared_but_each_request_scores_its_own_load():
+    router = make_router(mapped=False)
+    router.tokenizers = {"test-model": SimpleNamespace(encode=lambda _: list(range(8)))}
+    queries = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def query(msg):
+        if hasattr(msg, "tokens"):
+            return LookupRet({INST_A: (LOCAL, 8), INST_B: (LOCAL, 8)})
+        queries.append(msg.ip)
+        started.set()
+        await release.wait()
+        return SimpleNamespace(instance_id=INST_A if msg.ip == "10.0.0.1" else INST_B)
+
+    router.query_manager = query
+
+    async def route(busy_url):
+        return await router.route_request(
+            endpoints(URL_A, URL_B),
+            {},
+            {busy_url: busy(in_prefill=5)},
+            None,
+            {"prompt": "x"},
+        )
+
+    callers = [asyncio.create_task(route(url)) for url in (URL_A, URL_B) * 8]
+    await asyncio.wait_for(started.wait(), timeout=2)
+    callers[0].cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await callers[0]
+    release.set()
+    assert await asyncio.gather(*callers[1:]) == [URL_A] + [URL_B, URL_A] * 7
+    assert sorted(queries) == ["10.0.0.1", "10.0.0.2"]
+
+
+@pytest.mark.asyncio
+async def test_abandoned_refresh_does_not_block_a_retry():
+    router = make_router(mapped=False)
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def query(msg):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    router.query_manager = query
+    caller = asyncio.create_task(router.refresh_instance_map(endpoints(URL_A), {}))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    assert stopped.is_set()
+
+    async def retry(msg):
+        return SimpleNamespace(instance_id=INST_A)
+
+    router.query_manager = retry
+    await router.refresh_instance_map(endpoints(URL_A), {})
+    assert router.instance_id_to_ip == {INST_A: URL_A}
 
 
 # --- bursts --------------------------------------------------------------------
