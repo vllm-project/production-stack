@@ -23,6 +23,7 @@ import random
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
@@ -480,6 +481,12 @@ class KvawareRouter(RoutingInterface):
         return self.instance_id_to_ip[matched_instance_id]
 
 
+@dataclass
+class _InstanceRefresh:
+    task: asyncio.Task[None]
+    waiters: int = 0
+
+
 class LoadAwareRouter(KvawareRouter):
     """KV-cache-aware placement weighted by live engine load.
 
@@ -521,6 +528,9 @@ class LoadAwareRouter(KvawareRouter):
         )
         #: Weight on the load penalty, in units of "full cache hits per 100%
         #: above fleet-average load".
+        self._instance_refreshes: dict[
+            tuple[frozenset[str], frozenset[str]], _InstanceRefresh
+        ] = {}
         self.beta = _loadaware_beta(loadaware_beta)
         logger.info(f"Initialized LoadAwareRouter with beta={self.beta}")
 
@@ -662,6 +672,28 @@ class LoadAwareRouter(KvawareRouter):
         if not self.instance_map_is_stale(endpoints, layout_info):
             return
 
+        # Only discovery is shared. Different cache holders can signal
+        # an engine restart even if the endpoint URLs haven't changed.
+        key = (frozenset(e.url for e in endpoints), frozenset(layout_info))
+        refresh = self._instance_refreshes.get(key)
+        if refresh is None or refresh.task.done():
+            refresh = _InstanceRefresh(
+                asyncio.create_task(self._query_instance_map(endpoints))
+            )
+            self._instance_refreshes[key] = refresh
+        refresh.waiters += 1
+        try:
+            await asyncio.shield(refresh.task)
+        finally:
+            refresh.waiters -= 1
+            if not refresh.waiters:
+                if self._instance_refreshes.get(key) is refresh:
+                    del self._instance_refreshes[key]
+                if not refresh.task.done():
+                    refresh.task.cancel()
+                    await asyncio.gather(refresh.task, return_exceptions=True)
+
+    async def _query_instance_map(self, endpoints: List[EndpointInfo]) -> None:
         async def query_endpoint(endpoint: EndpointInfo) -> None:
             event_id = "QueryInst" + str(uuid.uuid4())
             url = endpoint.url if "//" in endpoint.url else "//" + endpoint.url
