@@ -67,6 +67,32 @@ def test_get_unhealthy_endpoint_hashes_marks_all_endpoints_unhealthy_when_length
     is_model_healthy_mock.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "static_backend_health_check_interval",
+        "static_backend_health_check_timeout_seconds",
+    ],
+)
+@pytest.mark.parametrize("value", [0, -1, None])
+def test_invalid_health_check_timing_rejected_before_start(
+    monkeypatch: pytest.MonkeyPatch, setting: str, value: int | None
+) -> None:
+    start = MagicMock()
+    monkeypatch.setattr(StaticServiceDiscovery, "start_health_check_task", start)
+
+    with pytest.raises(ValueError, match=setting):
+        StaticServiceDiscovery(
+            app=None,
+            urls=["http://localhost:8000"],
+            models=["llama3"],
+            model_types=["chat"],
+            static_backend_health_checks=True,
+            **{setting: value},
+        )
+    start.assert_not_called()
+
+
 def test_init_when_static_backend_health_checks_calls_start_health_checks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
