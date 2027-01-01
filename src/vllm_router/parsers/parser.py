@@ -195,13 +195,13 @@ def parse_args():
         "--static-backend-health-check-interval",
         type=int,
         default=60,
-        help="Interval in seconds between static backend health checks (default: 60).",
+        help="Interval in seconds between static backend health checks (must be positive, default: 60).",
     )
     parser.add_argument(
         "--static-backend-health-check-timeout-seconds",
         type=int,
         default=10,
-        help="Timeout in seconds for static backend health check requests (default: 10).",
+        help="Timeout in seconds for static backend health check requests (must be positive, default: 10).",
     )
     parser.add_argument(
         "--k8s-port",

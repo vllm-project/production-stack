@@ -247,6 +247,14 @@ class StaticServiceDiscovery(ServiceDiscovery):
         self.health_check_interval = static_backend_health_check_interval
         self.health_check_timeout = static_backend_health_check_timeout_seconds
         if static_backend_health_checks:
+            if self.health_check_interval is None or self.health_check_interval <= 0:
+                raise ValueError(
+                    "static_backend_health_check_interval must be positive"
+                )
+            if self.health_check_timeout is None or self.health_check_timeout <= 0:
+                raise ValueError(
+                    "static_backend_health_check_timeout_seconds must be positive"
+                )
             self.start_health_check_task()
         self.prefill_model_labels = prefill_model_labels
         self.decode_model_labels = decode_model_labels
