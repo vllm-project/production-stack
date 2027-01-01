@@ -1,3 +1,5 @@
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import MagicMock
 
 import pytest
@@ -234,3 +236,66 @@ def test_has_ever_seen_model_when_model_is_alias_returns_true():
     assert discovery_instance.has_ever_seen_model("llama") is True
     assert discovery_instance.has_ever_seen_model("llama3") is True
     assert discovery_instance.has_ever_seen_model("unknown-model") is False
+
+
+def test_get_unhealthy_endpoint_hashes_keeps_busy_backend_healthy_on_read_timeout() -> (
+    None
+):
+    release_probe = threading.Event()
+
+    class BusyEngineHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            content_length = int(self.headers.get("Content-Length", "0"))
+            if content_length:
+                self.rfile.read(content_length)
+            release_probe.wait(timeout=2.0)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b"{}")
+            except OSError:
+                pass
+
+        def do_GET(self) -> None:
+            if self.path == "/health":
+                body = b""
+            elif self.path == "/metrics":
+                body = (
+                    b"# TYPE vllm:num_requests_running gauge\n"
+                    b'vllm:num_requests_running{model_name="m"} 1.0\n'
+                )
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), BusyEngineHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        discovery_instance = StaticServiceDiscovery(
+            None,
+            [f"http://127.0.0.1:{port}"],
+            ["m"],
+            None,
+            None,
+            ["chat"],
+            static_backend_health_checks=False,
+            static_backend_health_check_timeout_seconds=0.1,
+            prefill_model_labels=None,
+            decode_model_labels=None,
+        )
+        assert discovery_instance.get_unhealthy_endpoint_hashes() == []
+    finally:
+        release_probe.set()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
