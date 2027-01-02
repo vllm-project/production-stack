@@ -1281,7 +1281,8 @@ func (r *VLLMRuntimeReconciler) reconcileScaledObject(
 					"serverAddress": prometheusAddr,
 					"metricName":    "vllm_requests_running",
 					"query": fmt.Sprintf(
-						`sum(vllm:num_requests_running{job="%s"})`,
+						`sum(vllm:num_requests_running{namespace="%s", job="%s"})`,
+						vllmRuntime.Namespace,
 						jobName,
 					),
 					"threshold": fmt.Sprintf("%d", *cfg.Triggers.RequestsRunningThreshold),
@@ -1293,7 +1294,8 @@ func (r *VLLMRuntimeReconciler) reconcileScaledObject(
 					"serverAddress": prometheusAddr,
 					"metricName":    "vllm_generation_tokens_rate",
 					"query": fmt.Sprintf(
-						`sum(rate(vllm:generation_tokens_total{job="%s"}[1m]))`,
+						`sum(rate(vllm:generation_tokens_total{namespace="%s", job="%s"}[1m]))`,
+						vllmRuntime.Namespace,
 						jobName,
 					),
 					"threshold": fmt.Sprintf("%d", *cfg.Triggers.GenerationTokensThreshold),
@@ -1305,7 +1307,8 @@ func (r *VLLMRuntimeReconciler) reconcileScaledObject(
 					"serverAddress": prometheusAddr,
 					"metricName":    "vllm_prompt_tokens_rate",
 					"query": fmt.Sprintf(
-						`sum(rate(vllm:prompt_tokens_total{job="%s"}[1m]))`,
+						`sum(rate(vllm:prompt_tokens_total{namespace="%s", job="%s"}[1m]))`,
+						vllmRuntime.Namespace,
 						jobName,
 					),
 					"threshold": fmt.Sprintf("%d", *cfg.Triggers.PromptTokensThreshold),
