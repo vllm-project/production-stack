@@ -121,3 +121,200 @@ def test_is_model_healthy_when_requests_status_with_status_code_not_200_returns_
     monkeypatch.setattr("requests.post", request_mock)
 
     assert utils.is_model_healthy("http://localhost", "test", "chat") is False
+
+
+def _mock_response(status_code: int = 200, text: str = "") -> MagicMock:
+    resp = MagicMock(status_code=status_code, text=text)
+    if status_code >= 400:
+        resp.raise_for_status.side_effect = requests.exceptions.HTTPError(
+            f"HTTP {status_code}"
+        )
+    else:
+        resp.raise_for_status.return_value = None
+    return resp
+
+
+def test_is_model_healthy_when_read_timeout_and_running_metric_returns_true(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metrics = (
+        "# HELP vllm:num_requests_running Number of running requests.\n"
+        "# TYPE vllm:num_requests_running gauge\n"
+        'vllm:num_requests_running{model_name="test"} 2.0\n'
+    )
+    get_calls: list[str] = []
+
+    def fake_get(url: str, timeout: float) -> MagicMock:
+        get_calls.append(url)
+        if url.endswith("/health"):
+            return _mock_response(200)
+        return _mock_response(200, metrics)
+
+    monkeypatch.setattr(
+        "requests.post", MagicMock(side_effect=requests.exceptions.ReadTimeout)
+    )
+    monkeypatch.setattr("requests.get", fake_get)
+
+    assert utils.is_model_healthy("http://localhost:8000/", "test", "chat") is True
+    assert get_calls == [
+        "http://localhost:8000/health",
+        "http://localhost:8000/metrics",
+    ]
+
+
+def test_is_model_healthy_when_read_timeout_and_waiting_metric_returns_true(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metrics = (
+        "# TYPE vllm:num_requests_waiting gauge\n"
+        'vllm:num_requests_waiting{engine="0",model_name="test"} 3.0\n'
+    )
+
+    def fake_get(url: str, timeout: float) -> MagicMock:
+        if url.endswith("/health"):
+            return _mock_response(200)
+        return _mock_response(200, metrics)
+
+    monkeypatch.setattr(
+        "requests.post", MagicMock(side_effect=requests.exceptions.ReadTimeout)
+    )
+    monkeypatch.setattr("requests.get", fake_get)
+
+    assert utils.is_model_healthy("http://localhost:8000", "test", "chat") is True
+
+
+def test_is_model_healthy_when_read_timeout_and_engine_idle_returns_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metrics = (
+        'vllm:num_requests_running{model_name="test"} 0.0\n'
+        'vllm:num_requests_waiting{model_name="test"} 0.0\n'
+    )
+
+    def fake_get(url: str, timeout: float) -> MagicMock:
+        if url.endswith("/health"):
+            return _mock_response(200)
+        return _mock_response(200, metrics)
+
+    monkeypatch.setattr(
+        "requests.post", MagicMock(side_effect=requests.exceptions.ReadTimeout)
+    )
+    monkeypatch.setattr("requests.get", fake_get)
+
+    assert utils.is_model_healthy("http://localhost:8000", "test", "chat") is False
+
+
+def test_is_model_healthy_when_read_timeout_and_health_500_returns_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    get_mock = MagicMock(return_value=_mock_response(500))
+    monkeypatch.setattr(
+        "requests.post", MagicMock(side_effect=requests.exceptions.ReadTimeout)
+    )
+    monkeypatch.setattr("requests.get", get_mock)
+
+    assert utils.is_model_healthy("http://localhost:8000", "test", "chat") is False
+    get_mock.assert_called_once()
+
+
+def test_is_model_healthy_when_read_timeout_and_only_other_model_active_returns_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metrics = 'vllm:num_requests_running{model_name="other-model"} 4.0\n'
+
+    def fake_get(url: str, timeout: float) -> MagicMock:
+        if url.endswith("/health"):
+            return _mock_response(200)
+        return _mock_response(200, metrics)
+
+    monkeypatch.setattr(
+        "requests.post", MagicMock(side_effect=requests.exceptions.ReadTimeout)
+    )
+    monkeypatch.setattr("requests.get", fake_get)
+
+    assert utils.is_model_healthy("http://localhost:8000", "test", "chat") is False
+
+
+@pytest.mark.parametrize("metrics_outcome", ["error", "malformed"])
+def test_is_model_healthy_when_read_timeout_and_metrics_fail_or_malformed_returns_false(
+    monkeypatch: pytest.MonkeyPatch,
+    metrics_outcome: str,
+) -> None:
+    def fake_get(url: str, timeout: float) -> MagicMock:
+        if url.endswith("/health"):
+            return _mock_response(200)
+        if metrics_outcome == "error":
+            raise requests.exceptions.ConnectionError("metrics unavailable")
+        return _mock_response(200, "not valid prometheus {{{")
+
+    monkeypatch.setattr(
+        "requests.post", MagicMock(side_effect=requests.exceptions.ReadTimeout)
+    )
+    monkeypatch.setattr("requests.get", fake_get)
+
+    assert utils.is_model_healthy("http://localhost:8000", "test", "chat") is False
+
+
+def test_is_model_healthy_when_connect_timeout_returns_false_without_probing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    get_mock = MagicMock()
+    monkeypatch.setattr(
+        "requests.post", MagicMock(side_effect=requests.exceptions.ConnectTimeout)
+    )
+    monkeypatch.setattr("requests.get", get_mock)
+
+    assert utils.is_model_healthy("http://localhost:8000", "test", "chat") is False
+    get_mock.assert_not_called()
+
+
+def test_is_model_healthy_when_read_timeout_and_timeout_is_none_uses_default_probe_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metrics = 'vllm:num_requests_running{model_name="test"} 1.0\n'
+    get_calls: list[tuple[str, float | None]] = []
+
+    def fake_get(url: str, timeout: float | None) -> MagicMock:
+        get_calls.append((url, timeout))
+        if url.endswith("/health"):
+            return _mock_response(200)
+        return _mock_response(200, metrics)
+
+    monkeypatch.setattr(
+        "requests.post", MagicMock(side_effect=requests.exceptions.ReadTimeout)
+    )
+    monkeypatch.setattr("requests.get", fake_get)
+
+    assert (
+        utils.is_model_healthy("http://localhost:8000", "test", "chat", timeout=None)
+        is True
+    )
+    assert get_calls == [
+        ("http://localhost:8000/health", 5.0),
+        ("http://localhost:8000/metrics", 5.0),
+    ]
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [RuntimeError("unexpected parser failure"), TypeError("bad metric payload")],
+)
+def test_is_model_healthy_when_read_timeout_and_unexpected_probe_error_returns_false(
+    monkeypatch: pytest.MonkeyPatch,
+    exc: Exception,
+) -> None:
+    def fake_get(url: str, timeout: float) -> MagicMock:
+        if url.endswith("/health"):
+            return _mock_response(200)
+        return _mock_response(200, 'vllm:num_requests_running{model_name="test"} 1.0\n')
+
+    monkeypatch.setattr(
+        "requests.post", MagicMock(side_effect=requests.exceptions.ReadTimeout)
+    )
+    monkeypatch.setattr("requests.get", fake_get)
+    monkeypatch.setattr(
+        "vllm_router.utils.text_string_to_metric_families",
+        MagicMock(side_effect=exc),
+    )
+
+    assert utils.is_model_healthy("http://localhost:8000", "test", "chat") is False

@@ -9,6 +9,7 @@ from typing import Optional
 
 import requests
 from fastapi.requests import Request
+from prometheus_client.parser import text_string_to_metric_families
 from starlette.datastructures import MutableHeaders
 
 from vllm_router.log import init_logger
@@ -236,7 +237,38 @@ def update_content_length(request: Request, request_body: str):
     request._headers = headers
 
 
-def is_model_healthy(url: str, model: str, model_type: str, timeout: int = 10) -> bool:
+def _is_busy_backend_healthy(url: str, model: str, timeout: int | float | None) -> bool:
+    probe_timeout = (
+        5.0 if timeout is None else (min(timeout, 5.0) if timeout > 0 else timeout)
+    )
+    base_url = url.rstrip("/")
+    try:
+        health_resp = requests.get(f"{base_url}/health", timeout=probe_timeout)
+        health_resp.raise_for_status()
+        metrics_resp = requests.get(f"{base_url}/metrics", timeout=probe_timeout)
+        metrics_resp.raise_for_status()
+        active_requests = 0.0
+        for family in text_string_to_metric_families(metrics_resp.text):
+            for sample in family.samples:
+                if sample.name in (
+                    "vllm:num_requests_running",
+                    "vllm:num_requests_waiting",
+                ) and (
+                    "model_name" not in sample.labels
+                    or sample.labels["model_name"] == model
+                ):
+                    active_requests += sample.value
+        return active_requests > 0
+    except Exception as exc:
+        logger.debug(
+            f"Busy-backend fallback probe failed for model {model} at {url}: {exc}"
+        )
+        return False
+
+
+def is_model_healthy(
+    url: str, model: str, model_type: str, timeout: int | float | None = 10
+) -> bool:
     model_url = ModelType.get_url(model_type)
 
     try:
@@ -266,6 +298,16 @@ def is_model_healthy(url: str, model: str, model_type: str, timeout: int = 10) -
             response.json()  # verify it's valid json for other model types
             return True  # validation passed
 
+    except requests.exceptions.ReadTimeout as e:
+        if _is_busy_backend_healthy(url, model, timeout):
+            logger.warning(
+                f"{model_type} Model {model} at {url} timed out on generation probe "
+                f"({e}), but /health is OK and /metrics reports active requests; "
+                "keeping backend healthy"
+            )
+            return True
+        logger.debug(f"{model_type} Model {model} at {url} is not healthy: {e}")
+        return False
     except requests.exceptions.RequestException as e:
         logger.debug(f"{model_type} Model {model} at {url} is not healthy: {e}")
         return False
