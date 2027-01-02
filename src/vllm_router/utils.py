@@ -237,8 +237,10 @@ def update_content_length(request: Request, request_body: str):
     request._headers = headers
 
 
-def _is_busy_backend_healthy(url: str, model: str, timeout: int | float) -> bool:
-    probe_timeout = min(timeout, 5) if timeout > 0 else timeout
+def _is_busy_backend_healthy(url: str, model: str, timeout: int | float | None) -> bool:
+    probe_timeout = (
+        5.0 if timeout is None else (min(timeout, 5.0) if timeout > 0 else timeout)
+    )
     base_url = url.rstrip("/")
     try:
         health_resp = requests.get(f"{base_url}/health", timeout=probe_timeout)
@@ -257,7 +259,7 @@ def _is_busy_backend_healthy(url: str, model: str, timeout: int | float) -> bool
                 ):
                     active_requests += sample.value
         return active_requests > 0
-    except (requests.exceptions.RequestException, ValueError) as exc:
+    except Exception as exc:
         logger.debug(
             f"Busy-backend fallback probe failed for model {model} at {url}: {exc}"
         )
@@ -265,7 +267,7 @@ def _is_busy_backend_healthy(url: str, model: str, timeout: int | float) -> bool
 
 
 def is_model_healthy(
-    url: str, model: str, model_type: str, timeout: int | float = 10
+    url: str, model: str, model_type: str, timeout: int | float | None = 10
 ) -> bool:
     model_url = ModelType.get_url(model_type)
 
